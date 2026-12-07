@@ -113,6 +113,11 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
     // the scan (GL thread), kept between rounds in the same room
     private val spots = ArrayList<Spot>()
     private val sectorSeen = BooleanArray(SECTORS)
+    /** founder 2026-12-07: map the whole circle first, then choose. A slice is done when it has places, or after a few seconds of looking at it (nothing to hide on) */
+    private val sectorSpots = IntArray(SECTORS)
+    private val sectorTime = LongArray(SECTORS)
+    private var lastScanT = 0L
+    private fun spotSector(x: Float, z: Float) = (norm(atan2(x - originX, -(z - originZ)) - startHeading) / (2 * PI.toFloat()) * SECTORS).toInt().coerceIn(0, SECTORS - 1)
     private var originX = 0f; private var originZ = 0f; private var startHeading = 0f; private var haveOrigin = false
     val placeCount get() = spots.size
     val sectorsSeen get() = sectorSeen.count { it }
@@ -246,7 +251,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
     private fun norm(a: Float): Float { var x = a % (2 * PI.toFloat()); if (x < 0) x += 2 * PI.toFloat(); return x }
 
     private fun newScan(eye: Pose) {
-        spots.clear(); sectorSeen.fill(false)
+        spots.clear(); sectorSeen.fill(false); sectorSpots.fill(0); sectorTime.fill(0L); lastScanT = 0L
         originX = eye.tx(); originZ = eye.tz(); startHeading = heading(eye); haveOrigin = true
         mode = Mode.SCAN
         Diary.note("scan started at x %.2f z %.2f".format(originX, originZ))
@@ -255,12 +260,13 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
     private fun collect(frame: Frame, eye: Pose, hunting: Boolean = false) {
         if (hunting) { if (++scanFrame % 12 == 0) probe(frame, eye); return }
         val sec = (norm(heading(eye) - startHeading) / (2 * PI.toFloat()) * SECTORS).toInt().coerceIn(0, SECTORS - 1)
-        val before = sectorsSeen
-        if (++scanFrame % 4 != 0) { if (!sectorSeen[sec]) { sectorSeen[sec] = true; ui.scan(sectorsSeen, spots.size) }; return }
-        val n0 = spots.size
-        probe(frame, eye)
+        val now = SystemClock.uptimeMillis()
+        if (lastScanT > 0) sectorTime[sec] += (now - lastScanT).coerceAtMost(100)
+        lastScanT = now
+        val before = sectorsSeen; val n0 = spots.size
+        if (++scanFrame % 3 == 0) probe(frame, eye)
+        for (k in 0 until SECTORS) if (!sectorSeen[k] && (sectorSpots[k] >= 3 || sectorTime[k] >= 4000)) sectorSeen[k] = true
         if (spots.size != n0 || sectorsSeen != before) ui.scan(sectorsSeen, spots.size)
-        sectorSeen[sec] = true
     }
 
     /** a 5 x 7 grid of the screen: real surfaces 0.6-5 m away become places a letter can hide */
@@ -282,6 +288,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             val wall = (hit.trackable as Plane).type == Plane.Type.VERTICAL
             val ny = p.yAxis   // a plane's hit pose: y = the surface's outward direction
             spots.add(Spot(p, wall, ny[0], ny[2]))
+            if (haveOrigin) sectorSpots[spotSector(p.tx(), p.tz())]++
         }
         if (mode == Mode.HUNT && spots.size > before) { huntNew += spots.size - before }
     }
@@ -298,27 +305,44 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         val slots = upper.indices.filter { upper[it].isLetter() }
         val n = slots.size
         if (spots.size < n) { Diary.note("place: only ${spots.size} places for $n letters"); ui.placed(false, 0); return }
-        // uneven gaps, in order, clockwise around (almost) the whole circle
-        val gaps = FloatArray(n) { 0.6f + 1.0f * Math.random().toFloat() }
-        val span = (2 * PI * 330 / 360).toFloat()
-        val total = gaps.drop(1).sum().coerceAtLeast(0.001f)
-        val start = (10f * PI / 180f).toFloat()
-        val targets = FloatArray(n); var acc = 0f
-        for (i in 0 until n) { if (i > 0) acc += gaps[i]; targets[i] = start + (if (n == 1) 0f else acc / total * (span - start)) }
+        // founder 2026-12-07: spread the letters over the WHOLE circle, not where the camera looked longest.
+        // Every slice with places gets a fair share (n / slices, the extra ones to random slices); the phrase runs clockwise
+        // from a random slice; inside a slice the places are split by direction and one is drawn at random from each part.
+        val bySec = Array(SECTORS) { ArrayList<Spot>() }
+        for (sp in spots) bySec[spotSector(sp.pose.tx(), sp.pose.tz())].add(sp)
+        val live = (0 until SECTORS).filter { bySec[it].isNotEmpty() }
+        val first = live[(Math.random() * live.size).toInt().coerceAtMost(live.size - 1)]
+        val ring = live.sortedBy { (it - first + SECTORS) % SECTORS }
+        val share = IntArray(SECTORS)
+        for (k in ring) share[k] = n / ring.size
+        ring.shuffled().take(n % ring.size).forEach { share[it]++ }
+        // a slice may have fewer places than its share: move the rest on to the next slices
+        var carry = 0
+        for (k in ring) { share[k] += carry; carry = 0; if (share[k] > bySec[k].size) { carry = share[k] - bySec[k].size; share[k] = bySec[k].size } }
+        if (carry > 0) for (k in ring) { val room = bySec[k].size - share[k]; val add = min(room, carry); share[k] += add; carry -= add; if (carry == 0) break }
+        val azOf = { sp: Spot -> norm(atan2(sp.pose.tx() - originX, -(sp.pose.tz() - originZ)) - startHeading) }
         val used = ArrayList<Spot>()
-        Diary.note("place: ${spots.size} places known (${huntNew} found while playing)"); huntNew = 0
+        val order = ArrayList<Spot>()
+        for (k in ring) {
+            if (share[k] == 0) continue
+            val list = bySec[k].sortedBy { azOf(it) }
+            val parts = share[k]
+            for (q in 0 until parts) {
+                val from = q * list.size / parts; val to = ((q + 1) * list.size / parts).coerceAtLeast(from + 1)
+                val cands = list.subList(from, to).filter { c -> used.none { u -> dist(u.pose.tx() - c.pose.tx(), u.pose.ty() - c.pose.ty(), u.pose.tz() - c.pose.tz()) < 0.3f } }
+                    .ifEmpty { list.filter { c -> used.none { u -> u === c } } }
+                if (cands.isEmpty()) continue
+                val fresh = cands.filter { c -> lastSpots.none { qq -> dist(qq[0] - c.pose.tx(), qq[1] - c.pose.ty(), qq[2] - c.pose.tz()) < 0.3f } }
+                val pick = (fresh.ifEmpty { cands }).let { it[(Math.random() * it.size).toInt().coerceAtMost(it.size - 1)] }
+                used.add(pick); order.add(pick)
+            }
+        }
+        if (order.size < n) { Diary.note("place: only ${order.size} usable places for $n letters"); ui.placed(false, 0); return }
+        Diary.note("place: ${spots.size} places known (${huntNew} found while playing) · ${ring.size} of $SECTORS slices have places · shares ${ring.joinToString(",") { "${share[it]}" }}"); huntNew = 0
         val typeface = runCatching { Typeface.createFromAsset(a.assets, "fonts/${o.font}") }.getOrDefault(Typeface.DEFAULT_BOLD)
         for (i in 0 until n) {
-            val tgt = targets[i]
-            val best = spots.filter { s -> used.none { u -> dist(u.pose.tx() - s.pose.tx(), u.pose.ty() - s.pose.ty(), u.pose.tz() - s.pose.tz()) < 0.3f } }
-                .minByOrNull { s ->
-                    val az = norm(atan2(s.pose.tx() - originX, -(s.pose.tz() - originZ)) - startHeading)
-                    var diff = abs(az - tgt); if (diff > PI) diff = (2 * PI).toFloat() - diff
-                    val dO = dist(s.pose.tx() - originX, 0f, s.pose.tz() - originZ)
-                    val wasUsed = lastSpots.any { q -> dist(q[0] - s.pose.tx(), q[1] - s.pose.ty(), q[2] - s.pose.tz()) < 0.3f }
-                    diff * 180f / PI.toFloat() + 6f * abs(dO - 2.2f) + (if (s.wall) 3f else 0f) + (if (wasUsed) 40f else 0f) + 4f * Math.random().toFloat()
-                } ?: run { Diary.note("place: ran out of places at letter ${i + 1} of $n"); ui.placed(false, 0); clearNow(); return }
-            used.add(best)
+            val best = order[i]
+            val tgt = azOf(best)
             val p = best.pose
             // size: a style choice per letter, 12-34 cm tall (founder Dec 6: size = style only)
             val cap = 0.12f + 0.22f * Math.random().toFloat()
@@ -336,7 +360,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             makeGlyph(l, typeface)
             letters.add(l)
             val dEye = dist(p.tx() - originX, 0f, p.tz() - originZ)
-            Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · %.1f m from the middle · %.0f cm tall · aimed %.0f°".format(dEye, cap * 100, tgt * 180 / PI))
+            Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · %.1f m from the middle · %.0f cm tall · at %.0f°".format(dEye, cap * 100, tgt * 180 / PI))
         }
         lastSpots.clear(); used.forEach { lastSpots.add(floatArrayOf(it.pose.tx(), it.pose.ty(), it.pose.tz())) }
         texFont = o.font

@@ -283,8 +283,8 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
     // ------------------------------------------------------------------ scan a full circle
     private fun scanScreen() {
         closeCard()
-        notice(say("Hiding the letters", "Escondiendo las letras"), say("Stand in the middle and turn slowly in a full circle. Aim at tables, shelves, the floor and walls.",
-            "Párate en medio y gira despacio una vuelta completa. Apunta a mesas, repisas, el piso y las paredes."))
+        notice(say("Hiding the letters", "Escondiendo las letras"), say("Stand in the middle and turn slowly all the way round. Each slice of the ring lights up when that side of the room is mapped. The letters hide only after the whole circle is done.",
+            "Párate en medio y gira despacio toda la vuelta. Cada parte del anillo se enciende cuando ese lado del cuarto queda listo. Las letras se esconden solo al completar la vuelta."))
         bottom.removeAllViews(); bottom.visibility = View.VISIBLE
         ring.set(0, 0, 0); bottom.addView(ring, LinearLayout.LayoutParams(dp(128), dp(128)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         gl?.startScan()
