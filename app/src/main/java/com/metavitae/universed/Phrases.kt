@@ -26,14 +26,29 @@ object Phrases {
         .filter { it.isLetter() }   // accents split off by NFD are marks, not letters, so they drop out
 }
 
-/** The fonts (assets/fonts, SIL Open Font License): a different one for every phrase, never the same twice in a row. */
+/**
+ * The fonts (assets/fonts, SIL Open Font License): a different LOOK for every phrase.
+ * Founder Dec 6 (first play): "I didn't see different fonts for each round": three heavy round fonts in a row (Rammetto One,
+ * Chango, Titan One) looked the same. Now each round takes a font from a different look than the last round.
+ */
 object Fonts {
-    val EASY = listOf("LilitaOne-Regular.ttf", "TitanOne-Regular.ttf", "Chango-Regular.ttf", "RammettoOne-Regular.ttf", "Bungee-Regular.ttf", "AlfaSlabOne-Regular.ttf")
-    val MEDIUM = listOf("Righteous-Regular.ttf", "Lobster-Regular.ttf", "AbrilFatface-Regular.ttf", "Pacifico-Regular.ttf", "FascinateInline-Regular.ttf", "Frijole-Regular.ttf")
-    val HARD = listOf("Monoton-Regular.ttf", "BungeeHairline-Regular.ttf", "Codystar-Regular.ttf", "LondrinaOutline-Regular.ttf", "RubikGlitch-Regular.ttf")
-    /** level 0 Easy = easy fonts; 1 Medium = easy + medium; 2 Hard = medium + hard */
+    /** looks: round, block, slab, script, serif, decorative, lines, broken */
+    private val LOOK = mapOf(
+        "LilitaOne-Regular.ttf" to "round", "TitanOne-Regular.ttf" to "round", "Chango-Regular.ttf" to "round", "RammettoOne-Regular.ttf" to "round",
+        "Bungee-Regular.ttf" to "block", "AlfaSlabOne-Regular.ttf" to "slab", "Righteous-Regular.ttf" to "block",
+        "Lobster-Regular.ttf" to "script", "Pacifico-Regular.ttf" to "script", "AbrilFatface-Regular.ttf" to "serif",
+        "FascinateInline-Regular.ttf" to "decorative", "Frijole-Regular.ttf" to "decorative",
+        "Monoton-Regular.ttf" to "lines", "BungeeHairline-Regular.ttf" to "lines", "Codystar-Regular.ttf" to "broken",
+        "LondrinaOutline-Regular.ttf" to "lines", "RubikGlitch-Regular.ttf" to "broken")
+    /** Easy = solid letters of every look; Medium adds decorative ones; Hard = decorative, thin and broken */
+    private val EASY = listOf("LilitaOne-Regular.ttf", "TitanOne-Regular.ttf", "Chango-Regular.ttf", "RammettoOne-Regular.ttf", "Bungee-Regular.ttf",
+        "AlfaSlabOne-Regular.ttf", "Righteous-Regular.ttf", "Lobster-Regular.ttf", "Pacifico-Regular.ttf", "AbrilFatface-Regular.ttf")
+    private val MEDIUM = EASY + listOf("FascinateInline-Regular.ttf", "Frijole-Regular.ttf")
+    private val HARD = listOf("FascinateInline-Regular.ttf", "Frijole-Regular.ttf", "Lobster-Regular.ttf", "Pacifico-Regular.ttf",
+        "Monoton-Regular.ttf", "BungeeHairline-Regular.ttf", "Codystar-Regular.ttf", "LondrinaOutline-Regular.ttf", "RubikGlitch-Regular.ttf")
     fun pick(level: Int, last: String): String {
-        val pool = when (level) { 0 -> EASY; 1 -> EASY + MEDIUM; else -> MEDIUM + HARD }
-        return pool.filter { it != last }.random()
+        val pool = when (level) { 0 -> EASY; 1 -> MEDIUM; else -> HARD }
+        val lastLook = LOOK[last]
+        return pool.filter { it != last && LOOK[it] != lastLook }.ifEmpty { pool.filter { it != last } }.random()
     }
 }

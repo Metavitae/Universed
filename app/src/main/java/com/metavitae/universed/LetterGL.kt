@@ -226,6 +226,8 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             if (clearAsk) { clearAsk = false; clearNow() }
             if (scanAsk && ok) { scanAsk = false; newScan(eye) }
             if (mode == Mode.SCAN && ok) collect(frame, eye)
+            // founder Dec 6 (first play): keep finding new places while playing, like Camufauna, so later rounds hide in new spots
+            if (mode == Mode.HUNT && ok) collect(frame, eye, hunting = true)
             placeAsk?.let { o -> if (ok) { placeAsk = null; placeNow(o) } }
             if (revealAsk) { revealAsk = false; startReveal(eye) }
             tap?.let { t -> tap = null; handleTap(t[0], t[1]) }
@@ -250,11 +252,20 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         Diary.note("scan started at x %.2f z %.2f".format(originX, originZ))
     }
 
-    private fun collect(frame: Frame, eye: Pose) {
+    private fun collect(frame: Frame, eye: Pose, hunting: Boolean = false) {
+        if (hunting) { if (++scanFrame % 12 == 0) probe(frame, eye); return }
         val sec = (norm(heading(eye) - startHeading) / (2 * PI.toFloat()) * SECTORS).toInt().coerceIn(0, SECTORS - 1)
         val before = sectorsSeen
         if (++scanFrame % 4 != 0) { if (!sectorSeen[sec]) { sectorSeen[sec] = true; ui.scan(sectorsSeen, spots.size) }; return }
         val n0 = spots.size
+        probe(frame, eye)
+        if (spots.size != n0 || sectorsSeen != before) ui.scan(sectorsSeen, spots.size)
+        sectorSeen[sec] = true
+    }
+
+    /** a 5 x 7 grid of the screen: real surfaces 0.6-5 m away become places a letter can hide */
+    private fun probe(frame: Frame, eye: Pose) {
+        val before = spots.size
         for (gx in 0 until 5) for (gy in 0 until 7) {
             val x = w * (0.1f + 0.8f * gx / 4f); val y = h * (0.12f + 0.76f * gy / 6f)
             val hit = frame.hitTest(x, y).firstOrNull { r ->
@@ -272,9 +283,12 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             val ny = p.yAxis   // a plane's hit pose: y = the surface's outward direction
             spots.add(Spot(p, wall, ny[0], ny[2]))
         }
-        if (spots.size != n0 || sectorsSeen != before) ui.scan(sectorsSeen, spots.size)
-        sectorSeen[sec] = true
+        if (mode == Mode.HUNT && spots.size > before) { huntNew += spots.size - before }
     }
+    /** places found while playing this round (written to the diary when the next round hides) */
+    private var huntNew = 0
+    /** where the last round's letters were: the next round avoids them */
+    private val lastSpots = ArrayList<FloatArray>()
 
     // ------------------------------------------------------------------ placing the phrase
     private fun placeNow(o: Order) {
@@ -292,6 +306,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         val targets = FloatArray(n); var acc = 0f
         for (i in 0 until n) { if (i > 0) acc += gaps[i]; targets[i] = start + (if (n == 1) 0f else acc / total * (span - start)) }
         val used = ArrayList<Spot>()
+        Diary.note("place: ${spots.size} places known (${huntNew} found while playing)"); huntNew = 0
         val typeface = runCatching { Typeface.createFromAsset(a.assets, "fonts/${o.font}") }.getOrDefault(Typeface.DEFAULT_BOLD)
         for (i in 0 until n) {
             val tgt = targets[i]
@@ -300,7 +315,8 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
                     val az = norm(atan2(s.pose.tx() - originX, -(s.pose.tz() - originZ)) - startHeading)
                     var diff = abs(az - tgt); if (diff > PI) diff = (2 * PI).toFloat() - diff
                     val dO = dist(s.pose.tx() - originX, 0f, s.pose.tz() - originZ)
-                    diff * 180f / PI.toFloat() + 6f * abs(dO - 2.2f) + (if (s.wall) 3f else 0f) + 4f * Math.random().toFloat()
+                    val wasUsed = lastSpots.any { q -> dist(q[0] - s.pose.tx(), q[1] - s.pose.ty(), q[2] - s.pose.tz()) < 0.3f }
+                    diff * 180f / PI.toFloat() + 6f * abs(dO - 2.2f) + (if (s.wall) 3f else 0f) + (if (wasUsed) 40f else 0f) + 4f * Math.random().toFloat()
                 } ?: run { Diary.note("place: ran out of places at letter ${i + 1} of $n"); ui.placed(false, 0); clearNow(); return }
             used.add(best)
             val p = best.pose
@@ -322,6 +338,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             val dEye = dist(p.tx() - originX, 0f, p.tz() - originZ)
             Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · %.1f m from the middle · %.0f cm tall · aimed %.0f°".format(dEye, cap * 100, tgt * 180 / PI))
         }
+        lastSpots.clear(); used.forEach { lastSpots.add(floatArrayOf(it.pose.tx(), it.pose.ty(), it.pose.tz())) }
         texFont = o.font
         mode = Mode.HIDDEN
         ui.placed(true, n)
