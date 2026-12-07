@@ -43,7 +43,7 @@ import kotlin.math.min
 
 /**
  * Universed · "Find the word!" on one phone (pass-and-play).
- * Start (language) -> setup (players + how hidden, one screen) -> the picker chooses a phrase -> scan a full circle ->
+ * Start (language) -> setup (solo or 2-8 players + how hidden) -> the app picks the phrase -> scan a full circle ->
  * the letters hide -> turns of 30 s, one letter each, found by tapping -> anyone may type a guess at any time ->
  * the reveal -> scores.
  * The look (0.3, founder's pick 2026-12-07, "2 · Party"): the icon's teal, coral and gold; chunky Lilita One letters;
@@ -90,7 +90,10 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
     private var level = 0
     private val blendFor = floatArrayOf(0.35f, 0.7f, 0.93f)
     private var scores = IntArray(8)
-    private var picker = 0
+    private var round = 0
+    private var roundPts = IntArray(8)
+    private var soloLen = 0
+    private var soloStart = 0L
     private var turnPlayer = 0
     private var turnsTaken = 0
     private var phrase: Phrase? = null
@@ -197,15 +200,16 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         (card.getChildAt(card.childCount - 1).layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(12)
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var row: LinearLayout? = null
-        for (n in 2..8) {
-            if ((n - 2) % 4 == 0) { row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }) }
-            row!!.addView(chunkyText("$n", 30f, if (n == players) CORAL else WHITE, if (n == players) CORAL_D else TEAL_D, if (n == players) WHITE else INK, 20f).apply {
+        for (n in 1..8) {
+            if ((n - 1) % 4 == 0) { row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }) }
+            row!!.addView(chunkyText(if (n == 1) say("Solo", "Solo") else "$n", if (n == 1) 22f else 30f, if (n == players) CORAL else WHITE, if (n == players) CORAL_D else TEAL_D, if (n == players) WHITE else INK, 20f).apply {
                 if (n == players) rotation = -4f
                 setOnClickListener { players = n; prefs.edit().putInt("players", n).apply(); cardSetup() }
             }, LinearLayout.LayoutParams(0, dp(68), 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
         }
-        repeat(4 - (row?.childCount ?: 4)) { row?.addView(View(this), LinearLayout.LayoutParams(0, dp(68), 1f).apply { setMargins(dp(5), 0, dp(5), 0) }) }
         card.addView(grid)
+        card.addView(body(if (players == 1) say("Solo: find the whole phrase as fast as you can.", "Solo: encuentra la frase completa lo más rápido que puedas.")
+            else say("Pass the phone. Every letter you find scores: the faster, the more.", "Pásense el teléfono. Cada letra que encuentres suma: entre más rápido, más."), 15f, 0xFFE9FFFB.toInt()), gap(0))
         card.addView(kicker(say("Step 2", "Paso 2"), GOLD, INK), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
         card.addView(heading(say("How hidden?", "¿Qué tan escondidas?"), 34f), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(8), 0, dp(12)) })
         val seg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -224,49 +228,52 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         card.addView(links, gap(0))
     }
 
+    private val solo get() = players == 1
+    private val lensName get() = listOf(say("Short", "Corta"), say("Medium", "Mediana"), say("Long", "Larga"))
+
     private fun newGame() {
-        scores = IntArray(players); picker = 0; usedIds.clear()
-        Diary.note("new game · $players players · level $level · $lang")
-        cardPicker()
+        scores = IntArray(players); round = 0; usedIds.clear(); turnPlayer = -1
+        Diary.note("new game · ${if (solo) "solo" else "$players players"} · level $level · $lang")
+        if (solo) cardSoloLength() else nextRound()
     }
 
-    // ------------------------------------------------------------------ the picker chooses (the others look away)
+    // ------------------------------------------------------------------ the app picks the phrase (founder 2026-12-07: nobody chooses it)
     private fun name(i: Int) = say("Player ${i + 1}", "Jugador ${i + 1}")
 
-    private fun cardPicker() {
-        openCard(say("Round ${usedIds.size + 1}", "Ronda ${usedIds.size + 1}"), say("${name(picker)} picks the phrase", "${name(picker)} elige la frase"))
-        card.addView(body(say("Everyone else, look away! 🙈", "¡Los demás, no miren! 🙈"), 19f, WHITE))
+    /** multiplayer: the rounds go short, medium, long, short… */
+    private fun nextRound() {
+        round++
+        val p = Phrases.offer(all, lang, usedIds)[(round - 1) % 3]
+        openCard(say("Round $round", "Ronda $round"), say("A ${lensName[p.length].lowercase()} phrase", "Una frase ${lensName[p.length].lowercase()}"))
+        card.addView(body(say("${p.letters} letters are about to hide around the room. Nobody knows the phrase, not even the phone holder.",
+            "${p.letters} letras están por esconderse en el cuarto. Nadie sabe la frase, ni quien tiene el teléfono."), 17f, WHITE), gap(14))
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = chunky(WHITE, TEAL_D, 22f, 6); setPadding(dp(14), dp(14), dp(14), dp(20)) }
+        panel.addView(Tiles(this).also { it.set(p.text, emptySet(), Typeface.DEFAULT_BOLD) }, LinearLayout.LayoutParams(-1, -2))
+        card.addView(panel, gap(0))
         spacer()
-        card.addView(bigButton(say("I'm ${name(picker)}: show me", "Soy ${name(picker)}: muéstrame"), CORAL, CORAL_D, WHITE) { cardOffer() }, gap(16))
+        card.addView(bigButton(say("Hide the letters", "Esconder las letras"), CORAL, CORAL_D, WHITE) { chosen(p) }, gap(4))
     }
 
-    private fun cardOffer() {
-        openCard(say("🤫 ${name(picker)} only", "🤫 Solo ${name(picker)}"), say("Pick a phrase", "Elige una frase"), CORAL, WHITE)
-        val lens = listOf(say("Short", "Corta"), say("Medium", "Mediana"), say("Long", "Larga"))
-        val badges = listOf("S", "M", "L")
-        var picked: Phrase? = null
-        val views = ArrayList<Pair<LinearLayout, Phrase>>()
-        val hide = bigButton(say("Hide it!", "¡Escóndela!"), CORAL, CORAL_D, WHITE) { picked?.let { chosen(it) } }.apply { alpha = 0.45f }
-        for (p in Phrases.offer(all, lang, usedIds)) {
-            val tag = if (p.type == "spicy") " · 18+" else if (p.type == "themed") " · ${p.theme}" else ""
-            val v = option(badges[p.length], p.text, "${lens[p.length]} · ${p.letters} ${say("letters", "letras")}$tag", false, CORAL)
-            views += v to p
-            v.setOnClickListener {
-                picked = p; hide.alpha = 1f
-                views.forEach { (w, q) -> w.background = chunky(if (q == p) GOLD else WHITE, if (q == p) GOLD_D else TEAL_D, 22f, 6) }
-            }
+    /** solo: pick the length; the best time for each length is kept */
+    private fun cardSoloLength() {
+        openCard(say("Solo · beat the clock", "Solo · contra el reloj"), say("How long a phrase?", "¿Qué tan larga?"))
+        val offer = Phrases.offer(all, lang, usedIds)
+        listOf("S", "M", "L").forEachIndexed { i, b ->
+            val best = prefs.getLong("best_${lang}_$i", 0L)
+            val v = option(b, lensName[i], if (best > 0) say("Best time ${clock(best)}", "Mejor tiempo ${clock(best)}") else say("No time yet", "Aún sin tiempo"), false, if (i == 1) TEAL else CORAL)
+            v.setOnClickListener { soloLen = i; round++; chosen(offer[i]) }
             card.addView(v, gap(12))
         }
         spacer()
-        card.addView(hide, gap(2))
-        card.addView(link(say("Shuffle 🔀", "Otras tres 🔀")) { cardOffer() }, gap(0))
+        card.addView(link(say("Back", "Atrás")) { cardSetup() }, gap(0))
     }
+    private fun clock(ms: Long): String { val s = ms / 1000; return "${s / 60}:${"%02d".format(s % 60)}" }
 
     private fun chosen(p: Phrase) {
-        phrase = p; usedIds.add(p.id); shown.clear(); turnsTaken = 0; roundOver = false
+        phrase = p; usedIds.add(p.id); shown.clear(); turnsTaken = 0; roundOver = false; roundPts = IntArray(players)
         font = Fonts.pick(level, prefs.getString("lastFont", "") ?: ""); prefs.edit().putString("lastFont", font).apply()
         roundFace = runCatching { Typeface.createFromAsset(assets, "fonts/$font") }.getOrDefault(Typeface.DEFAULT_BOLD)
-        Diary.note("round: ${name(picker)} picked ${p.id} (${p.letters} letters) · font $font")
+        Diary.note("round $round: the app picked ${p.id} (${p.letters} letters) · font $font")
         val g = gl ?: return
         g.blend = blendFor[level]
         // the same room as last round: hide straight away if the last scan found enough places
@@ -302,21 +309,37 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
             gl?.startScan(); return@post
         }
         beep(ToneGenerator.TONE_PROP_ACK)
-        turnPlayer = picker
-        nextTurnCard(first = true)
+        if (solo) startSolo() else { turnPlayer = (round - 2 + players) % players; nextTurnCard(first = true) }
     }.let { }
 
-    // ------------------------------------------------------------------ turns
-    private fun nextPlayer(after: Int): Int { var n = (after + 1) % players; if (n == picker) n = (n + 1) % players; return n }
+    // ------------------------------------------------------------------ solo: one clock that counts up
+    private fun startSolo() {
+        closeCard()
+        gl?.mode = LetterGL.Mode.HUNT; gl?.tapsOn = true
+        turnOn = true; soloStart = SystemClock.uptimeMillis(); pausedLeft = 0
+        hud(say("Solo", "Solo"), "0:00", say("Find all the letters, or guess the phrase", "Encuentra todas las letras o adivina la frase"))
+        timer.visibility = View.GONE
+        Diary.note("solo start · ${lensName[soloLen]}")
+        soloTick()
+    }
+    private fun soloTick() {
+        if (!turnOn || !solo || pausedLeft > 0) return
+        hudName.text = clock(SystemClock.uptimeMillis() - soloStart)
+        ui.postDelayed({ soloTick() }, 250)
+    }
+
+    // ------------------------------------------------------------------ turns (multiplayer)
+    private fun nextPlayer(after: Int) = (after + 1) % players
+    private fun turnWorth(left: Long) = if (left > 20_000) 3 else if (left > 10_000) 2 else 1
 
     private fun nextTurnCard(first: Boolean = false) {
         turnOn = false; turnPlayer = nextPlayer(turnPlayer)
         gl?.mode = LetterGL.Mode.HIDDEN
         openCard(if (first) say("The letters are hidden!", "¡Las letras están escondidas!") else say("Next turn", "Siguiente turno"),
             say("${name(turnPlayer)}'s turn", "Turno de ${name(turnPlayer)}"))
-        if (first) card.addView(body(say("${name(picker)}: pass the phone.", "${name(picker)}: pasa el teléfono."), 18f, WHITE), gap(8))
-        card.addView(body(say("30 seconds to find ONE letter. Tap it when you see it. Anyone can guess the phrase at any time.",
-            "30 segundos para encontrar UNA letra. Tócala cuando la veas. Cualquiera puede adivinar la frase en cualquier momento."), 15f, 0xFFE9FFFB.toInt()), gap(16))
+        card.addView(body(say("Pass the phone to ${name(turnPlayer)}.", "Pásale el teléfono a ${name(turnPlayer)}."), 18f, WHITE), gap(8))
+        card.addView(body(say("30 seconds to find ONE letter and tap it. Found in the first 10 s = 3 points, then 2, then 1. A right guess wins every letter still hidden.",
+            "30 segundos para encontrar UNA letra y tocarla. En los primeros 10 s = 3 puntos, luego 2, luego 1. Adivinar la frase gana todas las letras que faltan."), 15f, 0xFFE9FFFB.toInt()), gap(16))
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = chunky(WHITE, TEAL_D, 22f, 6); setPadding(dp(14), dp(14), dp(14), dp(20)) }
         panel.addView(Tiles(this).also { it.set(phrase?.text ?: "", shown, roundFace) }, LinearLayout.LayoutParams(-1, -2))
         card.addView(panel, gap(0))
@@ -330,13 +353,15 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         gl?.mode = LetterGL.Mode.HUNT; gl?.tapsOn = true
         turnOn = true; turnsTaken++
         turnEndsAt = SystemClock.uptimeMillis() + 30_000
-        hud(say("Your turn", "Tu turno"), name(turnPlayer), say("Find one letter", "Encuentra una letra"))
+        hud(say("Your turn", "Tu turno"), name(turnPlayer), worthLine(30_000))
+        timer.visibility = View.VISIBLE
         Diary.note("turn ${turnsTaken}: ${name(turnPlayer)}")
         tick()
     }
+    private fun worthLine(left: Long) = say("Find one letter · worth ${turnWorth(left)} now", "Encuentra una letra · vale ${turnWorth(left)} ahora")
 
     private fun tick() {
-        if (!turnOn || pausedLeft > 0) return
+        if (!turnOn || solo || pausedLeft > 0) return
         val left = turnEndsAt - SystemClock.uptimeMillis()
         if (left <= 0) {
             turnOn = false; gl?.tapsOn = false; beep(ToneGenerator.TONE_PROP_NACK)
@@ -348,28 +373,48 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         }
         val s = ((left + 999) / 1000).toInt()
         timer.set(left / 30_000f, s)
+        if (hint == null) sub.text = worthLine(left)
         if (s <= 5 && left % 1000 > 900) beep(ToneGenerator.TONE_PROP_BEEP)
         ui.postDelayed({ tick() }, 100)
     }
+    /** a short message in the hint line (a miss, tracking), then back to "worth N now" */
+    private var hint: String? = null
+    private fun hintFor(s: String) { hint = s; sub.text = s; ui.removeCallbacks(clearHint); ui.postDelayed(clearHint, 1800) }
+    private val clearHint = Runnable { hint = null }
 
-    private fun pauseClock() { if (turnOn && pausedLeft == 0L) pausedLeft = (turnEndsAt - SystemClock.uptimeMillis()).coerceAtLeast(1) }
-    private fun resumeClock() { if (pausedLeft > 0) { turnEndsAt = SystemClock.uptimeMillis() + pausedLeft; pausedLeft = 0; tick() } }
+    private fun pauseClock() {
+        if (!turnOn || pausedLeft != 0L) return
+        pausedLeft = if (solo) (SystemClock.uptimeMillis() - soloStart).coerceAtLeast(1) else (turnEndsAt - SystemClock.uptimeMillis()).coerceAtLeast(1)
+    }
+    private fun resumeClock() {
+        if (pausedLeft <= 0) return
+        if (solo) { soloStart = SystemClock.uptimeMillis() - pausedLeft; pausedLeft = 0; soloTick() }
+        else { turnEndsAt = SystemClock.uptimeMillis() + pausedLeft; pausedLeft = 0; tick() }
+    }
 
     override fun found(l: Letter) = ui.post {
         if (!turnOn) return@post
-        turnOn = false; shown.add(l.slot); refreshHud(); beep(ToneGenerator.TONE_PROP_ACK)
-        gl?.tapsOn = false   // the found letter stays lit; no more taps this turn
-        sub.text = say("Found an ${l.ch}! It shows in its place.", "¡Encontraste una ${l.ch}! Aparece en su lugar.")
-        tiles.pop(l.slot)
+        shown.add(l.slot); beep(ToneGenerator.TONE_PROP_ACK)
         val total = gl?.letters?.size ?: 0
-        if (shown.size >= total) { ui.postDelayed({ endRound(null) }, 1500); return@post }
-        ui.postDelayed({ if (!roundOver) nextTurnCard() }, 1700)
+        if (solo) {
+            refreshHud(); tiles.pop(l.slot); hintFor(say("Found an ${l.ch}!", "¡Encontraste una ${l.ch}!"))
+            gl?.tapsOn = true
+            if (shown.count { phrase?.text?.getOrNull(it)?.isLetter() == true } >= total) endSolo(false)
+            return@post
+        }
+        turnOn = false
+        val pts = turnWorth(turnEndsAt - SystemClock.uptimeMillis())
+        scores[turnPlayer] += pts; roundPts[turnPlayer] += pts
+        refreshHud(); tiles.pop(l.slot)
+        gl?.tapsOn = false   // the found letter stays lit; no more taps this turn
+        hint = "x"; sub.text = say("Found an ${l.ch}! +$pts", "¡Encontraste una ${l.ch}! +$pts")
+        Diary.note("found ${l.ch} by ${name(turnPlayer)} +$pts")
+        if (shown.size >= total) { ui.postDelayed({ endRound(null, 0) }, 1500); return@post }
+        ui.postDelayed({ hint = null; if (!roundOver) nextTurnCard() }, 1700)
     }.let { }
 
-    override fun missed() = ui.post { if (turnOn) { sub.text = say("Nothing there, keep looking", "Nada ahí, sigue buscando") } }.let { }
-    override fun tracking(ok: Boolean, why: String) = ui.post {
-        if (!ok && turnOn) sub.text = say("Move the phone slowly", "Mueve el teléfono despacio") else if (ok && turnOn) sub.text = say("Find one letter", "Encuentra una letra")
-    }.let { }
+    override fun missed() = ui.post { if (turnOn) hintFor(say("Nothing there, keep looking", "Nada ahí, sigue buscando")) }.let { }
+    override fun tracking(ok: Boolean, why: String) = ui.post { if (!ok && turnOn) hintFor(say("Move the phone slowly", "Mueve el teléfono despacio")) }.let { }
 
     // ------------------------------------------------------------------ the panels over the camera
     /** during a turn: the timer ring, whose turn, the count; at the bottom the phrase as tiles and "I know it!" */
@@ -397,25 +442,30 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
     }
 
     // ------------------------------------------------------------------ guessing (typed, any player, any time)
+    private fun hiddenLetters(): Int { val p = phrase ?: return 0; return p.text.indices.count { p.text[it].isLetter() && it !in shown } }
+
     private fun guessBox() {
         val wasTurn = pausedLeft > 0
-        openCard(say("⏸ The clock is stopped", "⏸ El reloj está detenido"), say("Who is guessing?", "¿Quién adivina?"))
+        openCard(say("⏸ The clock is stopped", "⏸ El reloj está detenido"), if (solo) say("What's the phrase?", "¿Cuál es la frase?") else say("Who is guessing?", "¿Quién adivina?"))
         help.visibility = View.GONE
-        var who = if (turnPlayer != picker) turnPlayer else nextPlayer(picker)
-        val chips = ArrayList<TextView>()
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        var row: LinearLayout? = null
-        for (i in 0 until players) {
-            if (i == picker) continue
-            if (row == null || row.childCount == 4) { row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }) }
-            val c = chunkyText("${i + 1}", 28f, WHITE, TEAL_D, INK, 20f)
-            c.tag = i; chips += c
-            c.setOnClickListener { who = i; chips.forEach { v -> paintChip(v, v.tag == who) } }
-            row!!.addView(c, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
+        var who = if (turnPlayer >= 0) turnPlayer else 0
+        if (!solo) {
+            val chips = ArrayList<TextView>()
+            val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            var row: LinearLayout? = null
+            for (i in 0 until players) {
+                if (row == null || row.childCount == 4) { row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; grid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }) }
+                val c = chunkyText("${i + 1}", 28f, WHITE, TEAL_D, INK, 20f)
+                c.tag = i; chips += c
+                c.setOnClickListener { who = i; chips.forEach { v -> paintChip(v, v.tag == who) } }
+                row!!.addView(c, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(5), 0, dp(5), 0) })
+            }
+            repeat(4 - (row?.childCount ?: 4)) { row?.addView(View(this), LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(5), 0, dp(5), 0) }) }
+            chips.forEach { paintChip(it, it.tag == who) }
+            card.addView(grid)
         }
-        repeat(4 - (row?.childCount ?: 4)) { row?.addView(View(this), LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(dp(5), 0, dp(5), 0) }) }
-        chips.forEach { paintChip(it, it.tag == who) }
-        card.addView(grid)
+        card.addView(body(if (solo) say("Right = you're done. Wrong = +10 seconds.", "Bien = terminaste. Mal = +10 segundos.")
+            else say("Right = +2 for each of the ${hiddenLetters()} hidden letters. Wrong = −3.", "Bien = +2 por cada una de las ${hiddenLetters()} letras escondidas. Mal = −3."), 15f, 0xFFE9FFFB.toInt()), gap(4))
         val edit = EditText(this).apply {
             hint = say("Type the whole phrase", "Escribe la frase completa"); setHintTextColor(0xFF9A94A0.toInt()); setTextColor(INK); textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
@@ -428,13 +478,18 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
             val g = edit.text.toString()
             hideKeyboard(edit)
             val p = phrase
-            if (p != null && Phrases.same(g, p.text)) { Diary.note("guess by ${name(who)}: RIGHT ($g)"); endRound(who) }
-            else {
-                Diary.note("guess by ${name(who)}: wrong ($g)"); beep(ToneGenerator.TONE_PROP_NACK)
+            if (p != null && Phrases.same(g, p.text)) {
+                Diary.note("guess by ${if (solo) "solo" else name(who)}: RIGHT ($g)")
+                if (solo) endSolo(true) else { val bonus = hiddenLetters() * 2; scores[who] += bonus; roundPts[who] += bonus; endRound(who, bonus) }
+            } else {
+                Diary.note("guess by ${if (solo) "solo" else name(who)}: wrong ($g)"); beep(ToneGenerator.TONE_PROP_NACK)
+                val cost = if (solo) { soloStart -= 10_000; if (pausedLeft > 0) pausedLeft += 10_000; say("+10 seconds", "+10 segundos") }
+                    else { val c = min(3, scores[who]); scores[who] -= c; roundPts[who] -= c; "${name(who)} −$c" }
                 card.removeAllViews(); spacer()
-                card.addView(heading(say("Not it!", "¡No es!"), 56f).apply { gravity = Gravity.CENTER; rotation = -4f }); spacer()
+                card.addView(heading(say("Not it!", "¡No es!"), 56f).apply { gravity = Gravity.CENTER; rotation = -4f })
+                card.addView(body(cost, 20f, WHITE).apply { gravity = Gravity.CENTER }, gap(0)); spacer()
                 card.getChildAt(1).apply { scaleX = 0.6f; scaleY = 0.6f; animate().scaleX(1f).scaleY(1f).setDuration(220).start() }
-                ui.postDelayed({ backFromGuess(wasTurn) }, 1100)
+                ui.postDelayed({ backFromGuess(wasTurn) }, 1300)
             }
         }
         edit.setOnEditorActionListener { _, a, _ -> if (a == EditorInfo.IME_ACTION_DONE) { check(); true } else false }
@@ -450,44 +505,46 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
     }
     private fun backFromGuess(wasTurn: Boolean) {
         if (roundOver) return
-        if (wasTurn) { closeCard(); hud(say("Your turn", "Tu turno"), name(turnPlayer), say("Find one letter", "Encuentra una letra")); resumeClock() } else nextTurnCardAgain()
+        if (wasTurn) {
+            closeCard()
+            if (solo) { hud(say("Solo", "Solo"), clock(pausedLeft), say("Find all the letters, or guess the phrase", "Encuentra todas las letras o adivina la frase")); timer.visibility = View.GONE }
+            else hud(say("Your turn", "Tu turno"), name(turnPlayer), worthLine(pausedLeft))
+            resumeClock()
+        } else nextTurnCardAgain()
     }
     /** back to the same player's "Go!" card (a guess made before the turn started) */
-    private fun nextTurnCardAgain() { turnPlayer = (turnPlayer - 1 + players) % players; if (turnPlayer == picker) turnPlayer = (turnPlayer - 1 + players) % players; nextTurnCard() }
+    private fun nextTurnCardAgain() { turnPlayer = (turnPlayer - 1 + players) % players; nextTurnCard() }
     private fun hideKeyboard(v: View) { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) }
 
     // ------------------------------------------------------------------ the end of a round: the reveal and the scores
-    /** scoring (default until the founder decides): the guesser +10; the picker +2 a turn (up to 20), only if someone guessed */
-    private fun endRound(guesser: Int?) {
+    private fun endRound(guesser: Int?, bonus: Int) {
         if (roundOver) return
         roundOver = true; turnOn = false; pausedLeft = 0
         closeCard()
         val p = phrase
         shown.addAll((p?.text ?: "").indices)
-        var pickerPts = 0
-        if (guesser != null) { scores[guesser] += 10; pickerPts = (turnsTaken * 2).coerceAtMost(20); scores[picker] += pickerPts }
-        Diary.note("round end: ${if (guesser != null) "guessed by ${name(guesser)} after $turnsTaken turns, picker +$pickerPts" else "all letters found, nobody guessed"}")
+        Diary.note("round end: ${if (guesser != null) "guessed by ${name(guesser)} after $turnsTaken turns, +$bonus" else "all letters found"} · round ${roundPts.joinToString()}")
         notice(if (guesser != null) say("${name(guesser)} got it! 🎉", "¡${name(guesser)} la adivinó! 🎉") else say("All letters found", "Todas las letras encontradas"),
             say("Look up: here comes the phrase", "Mira: aquí viene la frase"))
         beep(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD)
         gl?.reveal()
-        pendingScore = Triple(guesser, pickerPts, p?.text ?: "")
+        pendingEnd = { scoresCard(guesser, bonus, p?.text ?: "") }
     }
-    private var pendingScore: Triple<Int?, Int, String>? = null
+    private var pendingEnd: (() -> Unit)? = null
+    override fun revealDone() = ui.post { pendingEnd?.invoke(); pendingEnd = null }.let { }
 
-    override fun revealDone() = ui.post {
-        val (guesser, pickerPts, phraseText) = pendingScore ?: return@post
-        openCard(say("Round ${usedIds.size} · the phrase was", "Ronda ${usedIds.size} · la frase era"), null)
+    private fun scoresCard(guesser: Int?, bonus: Int, phraseText: String) {
+        openCard(say("Round $round · the phrase was", "Ronda $round · la frase era"), null)
         card.addView(heading(phraseText, 30f), gap(8).apply { topMargin = dp(8) })
-        card.addView(body(if (guesser != null) say("${name(guesser)} +10 · ${name(picker)} (picked it) +$pickerPts", "${name(guesser)} +10 · ${name(picker)} (la eligió) +$pickerPts")
-            else say("Nobody scores this round", "Nadie gana puntos esta ronda"), 16f, 0xFFE9FFFB.toInt()), gap(16))
+        card.addView(body(if (guesser != null) say("${name(guesser)} guessed it: +$bonus for the hidden letters", "${name(guesser)} la adivinó: +$bonus por las letras escondidas")
+            else say("Every letter was found", "Se encontraron todas las letras"), 16f, 0xFFE9FFFB.toInt()), gap(16))
         val board = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = chunky(WHITE, TEAL_D, 22f, 6); setPadding(dp(18), dp(10), dp(18), dp(16)) }
         val best = scores.maxOrNull() ?: 0
-        val order = (0 until players).sortedByDescending { scores[it] }
-        for (i in order) {
+        for (i in (0 until players).sortedByDescending { scores[it] }) {
             val lead = scores[i] == best && best > 0
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
             r.addView(TextView(this).apply { text = (if (lead) "👑 " else "") + name(i); typeface = lilita; textSize = 21f; setTextColor(INK) }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (roundPts[i] != 0) r.addView(TextView(this).apply { text = (if (roundPts[i] > 0) "+" else "") + roundPts[i]; typeface = lilita; textSize = 17f; setTextColor(if (roundPts[i] > 0) TEAL_D else CORAL_D); setPadding(0, 0, dp(10), 0) })
             r.addView(TextView(this).apply {
                 text = "${scores[i]}"; typeface = lilita; textSize = 21f; gravity = Gravity.CENTER; setTextColor(if (lead) INK else WHITE)
                 background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(if (lead) GOLD else TEAL) }
@@ -495,13 +552,39 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
             })
             board.addView(r)
         }
-        val sv = ScrollView(this).apply { isFillViewport = false; addView(board) }
-        card.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
-        card.addView(bigButton(say("Next round", "Siguiente ronda"), CORAL, CORAL_D, WHITE) {
-            gl?.clearLetters(); picker = (picker + 1) % players; cardPicker()
-        }, gap(2).apply { topMargin = dp(16) })
+        card.addView(ScrollView(this).apply { addView(board) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        card.addView(bigButton(say("Next round", "Siguiente ronda"), CORAL, CORAL_D, WHITE) { gl?.clearLetters(); nextRound() }, gap(2).apply { topMargin = dp(16) })
         card.addView(link(say("New game", "Juego nuevo")) { gl?.clearLetters(); cardSetup() }, gap(0))
-    }.let { }
+    }
+
+    // solo end: the time, the best time for this length
+    private fun endSolo(guessed: Boolean) {
+        if (roundOver) return
+        roundOver = true; turnOn = false
+        val ms = if (pausedLeft > 0) pausedLeft else SystemClock.uptimeMillis() - soloStart
+        pausedLeft = 0
+        closeCard()
+        shown.addAll((phrase?.text ?: "").indices)
+        val key = "best_${lang}_$soloLen"; val old = prefs.getLong(key, 0L); val record = old == 0L || ms < old
+        if (record) prefs.edit().putLong(key, ms).apply()
+        Diary.note("solo end · ${lensName[soloLen]} · ${clock(ms)} · ${if (guessed) "guessed" else "all found"}${if (record) " · NEW BEST" else ""}")
+        notice(if (guessed) say("You got it! 🎉", "¡La adivinaste! 🎉") else say("All letters found", "Todas las letras encontradas"), say("Look up: here comes the phrase", "Mira: aquí viene la frase"))
+        beep(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD)
+        gl?.reveal()
+        val text = phrase?.text ?: ""
+        pendingEnd = {
+            openCard(say("Solo · ${lensName[soloLen]}", "Solo · ${lensName[soloLen]}"), null)
+            card.addView(heading(text, 30f), gap(16).apply { topMargin = dp(8) })
+            val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; background = chunky(if (record) GOLD else WHITE, if (record) GOLD_D else TEAL_D, 22f, 6); setPadding(dp(18), dp(16), dp(18), dp(22)) }
+            panel.addView(TextView(this).apply { this.text = if (record) say("NEW BEST!", "¡NUEVO RÉCORD!") else say("Your time", "Tu tiempo"); typeface = lilita; textSize = 20f; setTextColor(INK) })
+            panel.addView(TextView(this).apply { this.text = clock(ms); typeface = lilita; textSize = 64f; setTextColor(INK) })
+            if (!record) panel.addView(TextView(this).apply { this.text = say("Best: ${clock(old)}", "Récord: ${clock(old)}"); typeface = Typeface.DEFAULT_BOLD; textSize = 16f; setTextColor(GREY) })
+            card.addView(panel, gap(0))
+            spacer()
+            card.addView(bigButton(say("Again", "Otra vez"), CORAL, CORAL_D, WHITE) { gl?.clearLetters(); cardSoloLength() }, gap(2))
+            card.addView(link(say("Menu", "Menú")) { gl?.clearLetters(); cardSetup() }, gap(0))
+        }
+    }
 
     // ------------------------------------------------------------------ how to play (opens once after install, reopen with ?)
     private fun showHowTo() {
@@ -512,14 +595,14 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         box.addView(kicker(say("How to play", "Cómo se juega"), GOLD, INK), LinearLayout.LayoutParams(-2, -2))
         box.addView(heading(say("Find the word!", "¡Encuentra la palabra!"), 36f), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(8), 0, dp(14)) })
         listOf(
-            say("One player picks a known phrase. Its letters hide around the room, in order, all the way round.",
-                "Un jugador elige una frase conocida. Sus letras se esconden por el cuarto, en orden, toda la vuelta."),
+            say("The phone picks a known phrase. Its letters hide around the room, in order, all the way round. Nobody knows it.",
+                "El teléfono elige una frase conocida. Sus letras se esconden por el cuarto, en orden, toda la vuelta. Nadie la sabe."),
             say("The letters take the room's colours. A little magnifier marks the first and the last one.",
                 "Las letras toman los colores del cuarto. Una lupa marca la primera y la última."),
-            say("Your turn: 30 seconds to find ONE letter. Tap it and it shows in its place in the phrase.",
-                "Tu turno: 30 segundos para encontrar UNA letra. Tócala y aparece en su lugar en la frase."),
-            say("Anyone can guess the whole phrase at any time with \"I know it!\".",
-                "Cualquiera puede adivinar la frase completa en cualquier momento con \"¡Ya sé cuál es!\"."),
+            say("Your turn: 30 seconds to find ONE letter and tap it. Found fast = 3 points, then 2, then 1.",
+                "Tu turno: 30 segundos para encontrar UNA letra y tocarla. Rápido = 3 puntos, luego 2, luego 1."),
+            say("Anyone can guess the whole phrase with \"I know it!\": right wins 2 points for every letter still hidden. Solo: beat your best time.",
+                "Cualquiera puede adivinar la frase con \"¡Ya sé cuál es!\": si acierta gana 2 puntos por cada letra escondida. Solo: supera tu mejor tiempo."),
             say("The camera is only used for the game, on this phone. Nothing is sent anywhere.",
                 "La cámara solo se usa para el juego, en este teléfono. No se envía nada a ningún lado.")
         ).forEachIndexed { i, s ->
@@ -539,15 +622,18 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
     /** CC's screen check only (never reached in play): shows a screen from inside a round with a sample phrase */
     private fun uiTest(which: String) {
         val p = Phrases.offer(all, lang, HashSet()).last()
-        phrase = p; players = 4; picker = 0; turnPlayer = 1; turnsTaken = 3; scores = intArrayOf(16, 30, 0, 10)
+        phrase = p; players = 4; round = 2; turnPlayer = 1; turnsTaken = 3; scores = intArrayOf(16, 30, 0, 10); roundPts = intArrayOf(3, 14, 0, 2)
         usedIds.add(p.id); shown.clear(); p.text.indices.filter { p.text[it].isLetter() }.take(6).forEach { shown.add(it) }
         roundFace = runCatching { Typeface.createFromAsset(assets, "fonts/Chango-Regular.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
         Diary.note("CC screen check: $which")
         when (which) {
-            "hud" -> { closeCard(); hud(say("Your turn", "Tu turno"), name(1), say("Find one letter", "Encuentra una letra")); timer.set(19 / 30f, 19); ui.postDelayed({ tiles.pop(shown.max()) }, 600) }
+            "hud" -> { closeCard(); hud(say("Your turn", "Tu turno"), name(1), worthLine(19_000)); timer.set(19 / 30f, 19); ui.postDelayed({ tiles.pop(shown.max()) }, 600) }
             "turn" -> { turnPlayer = 0; nextTurnCard(first = true) }
             "guess" -> guessBox()
-            "scores" -> { pendingScore = Triple(1, 6, p.text); revealDone() }
+            "scores" -> scoresCard(1, 12, p.text)
+            "round" -> { round = 0; usedIds.clear(); nextRound() }
+            "solo" -> { players = 1; cardSoloLength() }
+            "solohud" -> { players = 1; closeCard(); hud("Solo", "1:07", say("Find all the letters, or guess the phrase", "Encuentra todas las letras o adivina la frase")); timer.visibility = View.GONE }
             "scan" -> { closeCard(); scanScreen() }
         }
     }
