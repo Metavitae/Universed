@@ -11,8 +11,8 @@ android {
         applicationId = "com.metavitae.universed"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
     }
     // Test-only key (not a release key) kept in the repo so every CI build installs over the last one.
     signingConfigs {
@@ -27,7 +27,7 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     // the phrase bank and the fonts are read as they are
-    androidResources { noCompress += listOf("ttf", "tsv") }
+    androidResources { noCompress += listOf("ttf", "tsv", "ogg") }
 }
 
 dependencies {

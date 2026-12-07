@@ -1,0 +1,359 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Kithe presents Universed</title>
+<style>
+  html,body{margin:0;height:100%;background:#14101C;overflow:hidden;-webkit-user-select:none;user-select:none;font-family:system-ui,Roboto,sans-serif}
+  canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+  .ui{position:fixed;left:0;right:0;text-align:center;pointer-events:none;opacity:0}
+  #presents{top:68%;color:#FFF4E6;font-weight:900;font-size:17px;letter-spacing:.42em;padding-left:.42em}
+  #icon{top:22%;left:50%;right:auto;width:40vmin;height:40vmin;margin-left:-20vmin;border-radius:22%;box-shadow:0 10px 34px rgba(0,0,0,.55)}
+  #tag{top:66%;color:#FFF4E6;font-family:'Lilita',system-ui;font-size:21px;letter-spacing:.04em}
+  #age{top:71.5%;color:rgba(255,244,230,.55);font-size:11px;letter-spacing:.3em;padding-left:.3em}
+  #fade{position:fixed;inset:0;background:#14101C;opacity:1;pointer-events:none}
+  #play{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#FFF4E6;font:900 18px system-ui;letter-spacing:.2em;background:#14101C;z-index:9}
+</style></head>
+<body>
+<div id="presents" class="ui">KITHE PRESENTS</div>
+<img id="icon" class="ui" src="logo.png" alt="">
+<div id="tag" class="ui">Find the word!</div>
+<div id="age" class="ui">18+</div>
+<div id="fade"></div>
+<div id="play">TAP TO PLAY</div>
+<script src="three.min.js"></script>
+<script>
+/*
+ * "Kithe presents Universed" v1, concept A "One right spot" (founder's pick, 2026-12-06).
+ * Universed's world: letters hidden around a room that only make sense when you find them. Here, Kithe's K is cut
+ * into pieces that float at different depths; from everywhere they look like scattered shapes, and from ONE exact
+ * spot they line up into the K (anamorphosis: every piece sits on the ray from that spot, scaled by its distance).
+ * About 14 s, plays at every start, one tap skips (0.3 s fade).
+ *  0-4     the camera searches among drifting half-hidden letters; the pieces slide and swing as the view moves
+ *  2.4-4   the magnifier of Universed's logo comes up as a viewfinder
+ *  4       the one right spot: the pieces line up into the K; a gold "found" sweep runs across it (the game's gold)
+ *  4.6-5.6 the pieces slide home along their rays (nothing moves from the spot, but the K is now solid)
+ *  5.4-7.3 KITHE PRESENTS (KITHE PRESENTA in Spanish)
+ *  7.3-10  the K breaks apart into the dark; the camera looks for a second spot
+ *  10-11.3 from it, nine letters, each in a different font, line up into UNIVERSED and are found one by one in gold
+ *  11.4-14 the Universed icon lands above the word, "Find the word!", 18+
+ * Music: an original sneaky bossa nova on real recorded instruments (nylon guitar, clarinet, muted trumpet, upright
+ * bass, snaps, claves, shaker, tamborim, surdo; CC0, list in LICENSES-sounds.md). In the app, window.Kithe plays the
+ * notes; in a browser the page plays them itself after a tap.
+ * ?at=<seconds> freezes the picture at that moment (CC's checks; the app never passes it). ?es=1 Spanish.
+ */
+const Q = new URLSearchParams(location.search);
+const ES = Q.get('es') === '1', MUTE = Q.get('mute') === '1', CALM = Q.get('calm') === '1', AT = Q.get('at');
+const APP = !!window.Kithe;
+const K_ = window.Kithe || { note(){}, skip(){}, stats(){}, done(){} };
+const END = 14.0;
+const NIGHT = '#14101C', CREAM = '#FFF4E6', CORAL = '#FF5A4E', TEAL = '#2BB3A8';
+if (ES) { document.getElementById('presents').textContent = 'KITHE PRESENTA'; document.getElementById('tag').textContent = '¡Encuentra la palabra!'; }
+
+const V3 = THREE.Vector3;
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.setClearColor(NIGHT);
+document.body.insertBefore(renderer.domElement, document.body.firstChild);
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(NIGHT, 9, 26);
+const cam = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 60);
+scene.add(cam);
+scene.add(new THREE.HemisphereLight('#cfe9ff', '#2a1830', 0.42));
+const key = new THREE.DirectionalLight('#fff1dd', 0.62); key.position.set(2, 4, 9); scene.add(key);
+const rim = new THREE.DirectionalLight('#6fd6c8', 0.45); rim.position.set(-6, -2, -3); scene.add(rim);
+
+const sm = (a, b, t) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+const lerp = (a, b, u) => a + (b - a) * u;
+const rnd = (() => { let s = 20261207; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+
+/* the two right spots */
+const P = new V3(0, 0, 8);                       // where the K lines up (it lies in the z = 0 plane)
+const Qs = new V3(-2.9, 1.3, 7.3);               // where UNIVERSED lines up (its plane faces Qs through the origin)
+const visAt = d => { const h = 2 * d * Math.tan(THREE.MathUtils.degToRad(20)); return { h, w: h * cam.aspect }; };
+
+/* ================= fonts (the game's own, OFL) ================= */
+const FONTS = [['Lilita','LilitaOne-Regular'],['Abril','AbrilFatface-Regular'],['Bungee','Bungee-Regular'],['Pacifico','Pacifico-Regular'],
+  ['Alfa','AlfaSlabOne-Regular'],['Righteous','Righteous-Regular'],['Monoton','Monoton-Regular'],['Lobster','Lobster-Regular'],
+  ['Titan','TitanOne-Regular'],['Fascinate','FascinateInline-Regular'],['Chango','Chango-Regular'],['Rammetto','RammettoOne-Regular']];
+const fontsReady = Promise.all(FONTS.map(([n, f]) => new FontFace(n, `url(../fonts/${f}.ttf)`).load()
+  .then(ff => { document.fonts.add(ff); return true; }).catch(() => false)));
+
+function glyphTex(ch, font, fill, size = 256) {
+  const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d');
+  x.font = `${Math.round(size * 0.74)}px ${font}`; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+  if (typeof fill === 'string') x.fillStyle = fill; else { const g = x.createLinearGradient(0, size * 0.18, 0, size * 0.82); fill.forEach((s, i) => g.addColorStop(i / (fill.length - 1), s)); x.fillStyle = g; }
+  x.fillText(ch, size / 2, size * 0.76);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t;
+}
+
+/* ================= Kithe's K, cut into pieces (the four logo shapes, its own colours) ================= */
+const KS = 200, KCX = 512, KCY = 511.5, kx = v => (v - KCX) / KS, ky = v => (KCY - v) / KS;
+function slab(x0, y0, x1, y1, c) { const s = new THREE.Shape(); s.moveTo(x0 + c.tl, y1); s.lineTo(x1 - c.tr, y1); if (c.tr) s.quadraticCurveTo(x1, y1, x1, y1 - c.tr);
+  s.lineTo(x1, y0 + c.br); if (c.br) s.quadraticCurveTo(x1, y0, x1 - c.br, y0); s.lineTo(x0 + c.bl, y0); if (c.bl) s.quadraticCurveTo(x0, y0, x0, y0 + c.bl);
+  s.lineTo(x0, y1 - c.tl); if (c.tl) s.quadraticCurveTo(x0, y1, x0 + c.tl, y1); return s; }
+function leaf(tip, corner, c1, c2) { const s = new THREE.Shape(); s.moveTo(tip[0], tip[1]); s.quadraticCurveTo(c1[0], c1[1], corner[0], corner[1]); s.quadraticCurveTo(c2[0], c2[1], tip[0], tip[1]); return s; }
+const KL = kx(360), KM = kx(468), KT = ky(363), KB = ky(660), KP = kx(668), rr = 70 / KS, rb = 55 / KS, rs = 8 / KS;
+const KPARTS = [
+  [slab(KL, 0, KM, KT, { tl: rs, tr: rr, br: 0, bl: 0 }), '#2c8b9c'],
+  [slab(KL, KB, KM, 0, { tl: 0, tr: 0, br: rr, bl: rb }), '#1b5c7d'],
+  [leaf([KM, 0], [KP, KT], [KP, 0], [KM, KT]), '#35b77e'],
+  [leaf([KM, 0], [KP, KB], [KP, 0], [KM, KB]), '#2c8f73'],
+];
+const KOFF = new V3(-(KL + KP) / 2, -(KT + KB) / 2, 0);   // centre of the K
+/* clip a polygon to a rectangle (Sutherland-Hodgman, four half-planes) */
+function clipRect(pts, x0, y0, x1, y1) {
+  const edges = [[p => p.x >= x0, (a, b) => { const u = (x0 - a.x) / (b.x - a.x); return new THREE.Vector2(x0, a.y + u * (b.y - a.y)); }],
+    [p => p.x <= x1, (a, b) => { const u = (x1 - a.x) / (b.x - a.x); return new THREE.Vector2(x1, a.y + u * (b.y - a.y)); }],
+    [p => p.y >= y0, (a, b) => { const u = (y0 - a.y) / (b.y - a.y); return new THREE.Vector2(a.x + u * (b.x - a.x), y0); }],
+    [p => p.y <= y1, (a, b) => { const u = (y1 - a.y) / (b.y - a.y); return new THREE.Vector2(a.x + u * (b.x - a.x), y1); }]];
+  let out = pts;
+  for (const [inside, cut] of edges) { const inp = out; out = []; for (let i = 0; i < inp.length; i++) { const a = inp[(i + inp.length - 1) % inp.length], b = inp[i];
+    if (inside(b)) { if (!inside(a)) out.push(cut(a, b)); out.push(b); } else if (inside(a)) out.push(cut(a, b)); } if (!out.length) break; }
+  return out;
+}
+const area = ps => { let s = 0; for (let i = 0; i < ps.length; i++) { const a = ps[i], b = ps[(i + 1) % ps.length]; s += a.x * b.y - b.x * a.y; } return Math.abs(s / 2); };
+const kWorld = new THREE.Group(); scene.add(kWorld);
+const pieces = [];
+{
+  const cols = [KL, KM, (KM + KP) / 2, KP + 0.01], rows = [KB - 0.01, KB / 2, 0, KT / 2, KT + 0.01];
+  KPARTS.forEach(([shape, col]) => {
+    const pts = shape.getPoints(28); if (pts.length > 1 && pts[0].equals(pts[pts.length - 1])) pts.pop();
+    const mat = new THREE.MeshPhongMaterial({ color: col, shininess: 40, specular: '#2a4a48', emissive: '#000000' });
+    for (let c = 0; c < cols.length - 1; c++) for (let r = 0; r < rows.length - 1; r++) {
+      const poly = clipRect(pts, cols[c], rows[r], cols[c + 1], rows[r + 1]);
+      if (poly.length < 3 || area(poly) < 0.004) continue;
+      const geo = new THREE.ExtrudeGeometry(new THREE.Shape(poly), { depth: 0.14, bevelEnabled: false, curveSegments: 8 });
+      geo.translate(KOFF.x, KOFF.y, -0.07);
+      const m = new THREE.Mesh(geo, mat.clone());
+      const holder = new THREE.Group(); holder.add(m); kWorld.add(holder);
+      const bb = new THREE.Box3().setFromObject(m), ctr = bb.getCenter(new V3());
+      pieces.push({ holder, m, cx: ctr.x, s0: 0.42 + rnd() * 1.6, s2: 2.2 + rnd() * 2.2, ph: rnd() * 6.28, col: new THREE.Color(col) });
+    }
+  });
+}
+const solidK = new THREE.Group(); kWorld.add(solidK);
+KPARTS.forEach(([shape, col]) => { const g = new THREE.ExtrudeGeometry(shape, { depth: 0.14, bevelEnabled: false, curveSegments: 28 }); g.translate(KOFF.x, KOFF.y, -0.07);
+  solidK.add(new THREE.Mesh(g, new THREE.MeshPhongMaterial({ color: col, shininess: 40, specular: '#2a4a48' }))); });
+/* a piece at depth factor s along the rays from P: every point X goes to P + s (X - P), so from P it never moves */
+function placeOnRays(holder, from, s, kScale) { holder.scale.setScalar(s * kScale); holder.position.copy(from).multiplyScalar(1 - s); }
+
+/* ================= the half-hidden letters all around (the game's world, in the dark) ================= */
+const crowd = new THREE.Group(); scene.add(crowd);
+const CROWD_CH = 'UNIVERSEDABCFGHKLMOPRTWYZ?!';
+function buildCrowd() {
+  const tints = ['#0b1416', '#0c1318', '#0f1019', '#0a1716', '#110d16'];
+  for (let i = 0; i < 64; i++) {
+    const f = FONTS[Math.floor(rnd() * FONTS.length)][0], ch = CROWD_CH[Math.floor(rnd() * CROWD_CH.length)];
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glyphTex(ch, f, '#ffffff', 128), color: tints[i % tints.length], transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    let p; do { p = new V3((rnd() - 0.5) * 20, (rnd() - 0.5) * 18, -16 + rnd() * 17); } while ((Math.abs(p.x) < 2.6 && Math.abs(p.y) < 2.8 && p.z > -5) || p.z > -2.5);
+    m.position.copy(p); m.scale.setScalar(0.6 + rnd() * 1.6); m.rotation.set((rnd() - 0.5) * 0.8, (rnd() - 0.5) * 1.2, (rnd() - 0.5) * 1.4);
+    m.userData = { p0: p.clone(), ph: rnd() * 6.28, sp: 0.15 + rnd() * 0.25 }; crowd.add(m);
+  }
+}
+
+/* ================= the magnifier (Universed's logo) as a viewfinder, fixed to the camera ================= */
+const lens = new THREE.Group(); cam.add(lens); lens.position.set(0, 0, -3);
+const lensMats = [];
+function buildLens(r) {
+  const ringM = new THREE.MeshBasicMaterial({ color: CREAM, transparent: true, opacity: 0, depthTest: false });
+  const handM = new THREE.MeshBasicMaterial({ color: CORAL, transparent: true, opacity: 0, depthTest: false });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r, r * 1.16, 96), ringM); ring.renderOrder = 5;
+  const hw = r * 0.3, hl = r * 1.25;
+  const hand = new THREE.Mesh(new THREE.PlaneGeometry(hl, hw), handM); hand.renderOrder = 4;
+  const a = -Math.PI / 4; hand.rotation.z = a; hand.position.set(Math.cos(a) * (r * 1.12 + hl / 2), Math.sin(a) * (r * 1.12 + hl / 2), 0);
+  const tip = new THREE.Mesh(new THREE.CircleGeometry(hw / 2, 32), handM); tip.renderOrder = 4;
+  tip.position.set(Math.cos(a) * (r * 1.12 + hl), Math.sin(a) * (r * 1.12 + hl), 0);
+  const shine = new THREE.Mesh(new THREE.RingGeometry(r * 0.8, r * 0.86, 48, 1, Math.PI * 0.62, Math.PI * 0.3), new THREE.MeshBasicMaterial({ color: CREAM, transparent: true, opacity: 0, depthTest: false }));
+  shine.renderOrder = 5;
+  lens.add(ring, hand, tip, shine); lensMats.push(ringM, handM, shine.material);
+}
+
+/* ================= UNIVERSED: nine letters, nine fonts ================= */
+const WORD = 'UNIVERSED', WFONTS = ['Lilita', 'Chango', 'Bungee', 'Pacifico', 'Alfa', 'Rammetto', 'Righteous', 'Lobster', 'Titan'];
+const word = new THREE.Group(); scene.add(word);
+const letters = [];
+function buildWord(letterH) {
+  const adv = letterH * 0.84;
+  WORD.split('').forEach((ch, i) => {
+    const f = WFONTS[i];
+    const camo = new THREE.Mesh(new THREE.PlaneGeometry(letterH * 1.1, letterH * 1.1), new THREE.MeshBasicMaterial({ map: glyphTex(ch, f, '#ffffff'), color: '#2a4a50', transparent: true, depthWrite: false }));
+    const gold = new THREE.Mesh(camo.geometry, new THREE.MeshBasicMaterial({ map: glyphTex(ch, f, ['#fff3b0', '#ffd25a', '#e8a21c', '#b8740e']), transparent: true, opacity: 0, depthWrite: false }));
+    gold.position.z = 0.002;
+    const glow = new THREE.Mesh(new THREE.PlaneGeometry(letterH * 1.9, letterH * 1.9), new THREE.MeshBasicMaterial({ map: glowTex, color: '#ffc63c', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.position.z = -0.01;
+    const inner = new THREE.Group(); inner.add(glow, camo, gold); inner.position.x = (i - 4) * adv;
+    const holder = new THREE.Group(); holder.add(inner); word.add(holder);
+    letters.push({ holder, inner, camo, gold, glow, s0: 0.45 + rnd() * 1.5, ph: rnd() * 6.28, tilt: (rnd() - 0.5) * 0.5 });
+  });
+}
+const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255,255,255,.9)'); g.addColorStop(0.35, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+/* the word's plane: through the origin, facing Qs */
+const wordBasis = new THREE.Object3D(); wordBasis.lookAt(Qs); const WQ = wordBasis.quaternion.clone();
+
+/* a gold spark for the moment the K is found */
+const spark = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: glowTex, color: '#ffd35a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+scene.add(spark);
+
+/* ================= the camera's search ================= */
+const path1 = new THREE.CatmullRomCurve3([new V3(-5.2, 3.2, 4.2), new V3(-1.5, 1.6, 6.0), new V3(3.9, -2.0, 6.4), new V3(2.2, -0.9, 7.3), new V3(0.7, 0.35, 7.85), P.clone()]);
+const path2 = new THREE.CatmullRomCurve3([P.clone(), new V3(1.8, 0.9, 7.6), new V3(2.4, 2.6, 6.2), new V3(-0.6, 2.4, 6.6), new V3(-3.6, 0.4, 7.0), new V3(-3.2, 1.6, 7.25), Qs.clone()]);
+const LOOK1 = new V3(0, 0, 0);
+function camAt(t) {
+  const look = new V3();
+  if (t < 4.0) {   // search 1: wander, hesitate, then glide into the spot
+    const u = sm(0, 4.0, t) * 0.55 + (t / 4.0) * 0.45; cam.position.copy(path1.getPoint(Math.min(1, u * u * (3 - 2 * u) * 0.35 + u * 0.65)));
+    look.set(Math.sin(t * 1.3) * 0.5 * (1 - sm(2.8, 4, t)), Math.cos(t * 1.1) * 0.35 * (1 - sm(2.8, 4, t)), 0);
+  } else if (t < 7.6) {   // at the spot; after the pieces fuse, a slow move that shows the K is solid now
+    const o = sm(5.6, 7.4, t);
+    cam.position.set(P.x + Math.sin(o * 1.2) * 1.4, P.y + Math.sin(o * 0.9) * 0.5, P.z - o * 0.6);
+  } else {   // search 2
+    const u = sm(7.6, 10.0, t); cam.position.copy(path2.getPoint(u));
+    look.set(Math.sin(t * 1.7) * 0.4 * (1 - sm(9.2, 10, t)), Math.cos(t * 1.3) * 0.3 * (1 - sm(9.2, 10, t)), 0);
+  }
+  cam.lookAt(look);
+}
+
+/* ================= music: a sneaky bossa nova (116 bpm), real instruments ================= */
+const B = 60 / 116, NOTES = [];
+const N = (t, inst, m, v) => NOTES.push([t, inst, m, v]);
+(function score() {
+  const t0 = 0.15;
+  const bassRoot = [38, 38, 43, 36, 41, 41, 34, 33, 38, 43, 36, 41];   // Dm Dm G C | F F Bb A | Dm G C F (one bar each = 2 beats in 2/4 feel)
+  // bossa: bass on 1 and the "and" of 2; guitar comping on the off-beats; snaps on 2 and 4 in the search
+  const chord = { 38: [50, 53, 57, 60], 43: [50, 53, 55, 59], 36: [48, 52, 55, 58], 41: [48, 52, 53, 57], 34: [50, 53, 56, 58], 33: [49, 52, 55, 57] };
+  for (let bar = 0; bar < 12; bar++) {
+    const tb = t0 + bar * 2 * B, r = bassRoot[bar];
+    if (tb > 13.2) break;
+    N(tb, 'bass', r - 12 + (r < 36 ? 12 : 0), 0.75); N(tb + 1.5 * B, 'bass', r - 12 + (r < 36 ? 12 : 0) + 7, 0.6);
+    const ch = chord[r] || chord[41];
+    [0.5, 1.5].forEach(k => ch.forEach((m, j) => N(tb + k * B + j * 0.012, 'nylon', m, 0.32)));
+    if (bar % 2 === 0) ch.forEach((m, j) => N(tb + 1.0 * B + j * 0.012, 'nylon', m, 0.24));
+    if (tb < 4.0 || (tb > 7.2 && tb < 10.0)) { N(tb + B, 'snap', 0, 0.55); N(tb + 0.5 * B, 'shaker', 0, 0.22); N(tb + 1.5 * B, 'shaker2', 0, 0.22); }
+    else { N(tb, 'rim', 0, 0.3); [0, 0.5, 1, 1.5].forEach(k => N(tb + k * B, k % 1 ? 'shaker2' : 'shaker', 0, 0.26)); }
+  }
+  // the sneaky clarinet in the first search: it creeps up, stops (a wrong spot), creeps again
+  [[0.6, 62], [0.95, 65], [1.3, 69], [1.65, 68], [2.3, 62], [2.65, 65], [3.0, 70], [3.35, 69]].forEach(([t, m]) => N(t, 'clar', m, 0.5));
+  // FOUND: claves, a bright F chord, a long clarinet note
+  N(4.0, 'claves', 0, 0.9); N(4.0, 'surdo', 0, 0.6); [53, 57, 60, 64, 69].forEach((m, j) => N(4.0 + j * 0.03, 'nylon', m, 0.5)); N(4.03, 'clar', 72, 0.55);
+  // KITHE PRESENTS: a muted-trumpet call
+  [[5.45, 69], [5.7, 72], [5.95, 77], [6.6, 76], [6.85, 74]].forEach(([t, m]) => N(t, 'tpt', m, 0.55));
+  // the K breaks: open hat + surdo
+  N(7.3, 'hatopen', 0, 0.45); N(7.3, 'surdo', 0, 0.55);
+  // second search: clarinet answers
+  [[7.9, 65], [8.25, 69], [8.6, 72], [8.95, 70], [9.4, 69], [9.75, 67]].forEach(([t, m]) => N(t, 'clar', m, 0.45));
+  // UNIVERSED lines up: claves, then the letters found to a tamborim pattern under one trumpet phrase
+  N(10.0, 'claves', 0, 0.9); N(10.0, 'surdo', 0, 0.65);
+  for (let i = 0; i < 9; i++) N(10.12 + i * 0.13, 'tamb', 0, i % 3 === 0 ? 0.7 : 0.45);
+  [[10.12, 72], [10.38, 74], [10.64, 77], [10.9, 81], [11.3, 79], [11.56, 81]].forEach(([t, m]) => N(t, 'tpt', m, 0.55));
+  // the ending: the icon lands on a full F6/9 chord
+  N(11.6, 'surdo', 0, 0.7); N(11.6, 'claves', 0, 0.7); N(11.6, 'bass', 29, 0.85);
+  [41, 53, 57, 62, 67, 72].forEach((m, j) => N(11.62 + j * 0.025, 'nylon', m, 0.5)); N(11.65, 'clar', 69, 0.4); N(12.4, 'tpt', 84, 0.4);
+  NOTES.sort((a, b) => a[0] - b[0]);
+})();
+/* in a browser: play the same recordings with Web Audio (the app plays them through SoundPool instead) */
+const SETS = { nylon: [['nylon_E2', 40], ['nylon_E3', 52], ['nylon_E4', 64], ['nylon_E5', 76]],
+  clar: [['clarinet_l_D3', 50], ['clarinet_l_As3', 58], ['clarinet_l_D4', 62], ['clarinet_l_As4', 70], ['clarinet_l_D5', 74]],
+  tpt: [['mtrumpet_As3', 58], ['mtrumpet_C4', 60], ['mtrumpet_G4', 67], ['mtrumpet_As4', 70], ['mtrumpet_D5', 74]],
+  bass: [['upbass_E1', 28], ['upbass_As1', 34], ['upbass_C2', 36], ['upbass_E2', 40]] };
+const HITS = { snap: 'snap_1', claves: 'claves_1', shaker: 'shaker_1', shaker2: 'shaker_2', tamb: 'tamborim_1', surdo: 'surdo_1', rim: 'rim_1', hatopen: 'hatopen_1' };
+let AC = null; const BUF = {};
+function webAudio() {
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  const names = [...Object.values(SETS).flat().map(x => x[0]), ...Object.values(HITS)];
+  return Promise.all(names.map(n => fetch('snd/' + n + '.ogg').then(r => r.arrayBuffer()).then(a => AC.decodeAudioData(a)).then(b => { BUF[n] = b; }).catch(() => {})));
+}
+function play(inst, m, v) {
+  if (MUTE) return;
+  if (APP) { K_.note(inst, m, v); return; }
+  if (!AC) return;
+  let name = HITS[inst], rate = 1;
+  if (!name) { const set = SETS[inst]; if (!set) return; const best = set.reduce((a, b) => Math.abs(b[1] - m) < Math.abs(a[1] - m) ? b : a); name = best[0]; rate = Math.pow(2, (m - best[1]) / 12); }
+  const b = BUF[name]; if (!b) return;
+  const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = v; s.connect(g); g.connect(AC.destination); s.start();
+}
+
+/* ================= one frame ================= */
+let kScale = 1, letterH = 0.3;
+const fade = document.getElementById('fade'), presents = document.getElementById('presents'), icon = document.getElementById('icon'), tag = document.getElementById('tag'), age = document.getElementById('age');
+function frame(t) {
+  camAt(t);
+  // the crowd of letters drifts
+  crowd.children.forEach(m => { const d = m.userData; m.position.y = d.p0.y + Math.sin(t * d.sp + d.ph) * 0.25; m.rotation.z += 0.0006; });
+  // the K pieces: on their rays from P; scattered, then lined up, then home (s = 1), then broken into the dark
+  const fuse = sm(4.6, 5.6, t), brk = sm(7.3, 8.6, t);
+  pieces.forEach(p => {
+    let s = p.s0 * (1 + Math.sin(t * 0.9 + p.ph) * 0.06 * (1 - sm(3.6, 4.0, t)));   // breathing along the ray: invisible from P
+    s = lerp(s, 1, fuse); s = lerp(s, p.s2, brk);
+    placeOnRays(p.holder, P, s, kScale);
+    const sweep = Math.max(0, 1 - Math.abs((t - 4.0) * 3.2 - (p.cx - KL) * 1.6 + 0.2));   // gold runs across left to right
+    p.m.material.emissive.setRGB(0.95 * sweep, 0.62 * sweep, 0.1 * sweep);
+    p.holder.visible = brk < 0.999 && !(fuse >= 1 && brk <= 0);
+  });
+  solidK.visible = fuse >= 1 && brk <= 0; solidK.scale.setScalar(kScale);
+  spark.position.set(0.95 * kScale, 0.62 * kScale, 0.3); spark.lookAt(cam.position);
+  { const k = sm(3.95, 4.15, t) * (1 - sm(4.5, 5.1, t)); spark.material.opacity = k; spark.scale.setScalar(0.4 + k * 0.9 + Math.sin(t * 20) * 0.04); }
+  // the magnifier viewfinder
+  const lo = sm(2.4, 3.2, t) * (1 - sm(4.7, 5.3, t));
+  lensMats.forEach((m, i) => m.opacity = lo * (i === 2 ? 0.55 : 1));
+  lens.scale.setScalar(lerp(1.25, 1, sm(2.4, 4.0, t)) * (1 + sm(4.7, 5.3, t) * 0.5));
+  // UNIVERSED: on the rays from Qs, camouflaged; lined up at 10; found one by one
+  const wIn = sm(7.4, 8.4, t), home = sm(10.6, 11.4, t);
+  letters.forEach((L, i) => {
+    let s = L.s0 * (1 + Math.sin(t * 1.1 + L.ph) * 0.07 * (1 - sm(9.6, 10.0, t)));
+    s = lerp(s, 1, home);
+    L.holder.quaternion.copy(WQ); L.holder.scale.setScalar(s); L.holder.position.copy(Qs).multiplyScalar(1 - s);
+    L.camo.material.opacity = wIn * 0.95;
+    const f = sm(10.12 + i * 0.13, 10.3 + i * 0.13, t), pop = Math.sin(Math.min(1, Math.max(0, (t - 10.12 - i * 0.13) / 0.35)) * Math.PI);
+    L.gold.material.opacity = f; L.glow.material.opacity = pop * 0.8 + f * 0.12;
+    L.inner.scale.setScalar(1 + pop * 0.22); L.inner.rotation.z = L.tilt * (1 - f) * 0.4;
+  });
+  // words on screen
+  presents.style.opacity = sm(5.4, 5.9, t) * (1 - sm(6.9, 7.3, t));
+  const ic = sm(11.45, 11.9, t);
+  icon.style.opacity = ic; icon.style.transform = `translateY(${(1 - ic) * -40}px) scale(${0.7 + ic * 0.3 + Math.sin(Math.min(1, Math.max(0, (t - 11.45) / 0.6)) * Math.PI) * 0.08})`;
+  tag.style.opacity = sm(11.9, 12.4, t); age.style.opacity = sm(12.2, 12.7, t) * 0.9;
+  fade.style.opacity = Math.max(1 - sm(0, 0.5, t), sm(END - 0.45, END, t));
+  renderer.render(scene, cam);
+}
+
+/* ================= start, run, skip ================= */
+function layout() {
+  renderer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+  const v8 = visAt(8);
+  kScale = Math.min(1.1, (v8.w * 0.5) / (KP - KL), (v8.h * 0.3) / (KT - KB));
+  // the lens rim circles the K (seen from P) with a little room
+  const half = Math.hypot((KP - KL) / 2, (KT - KB) / 2) * kScale;
+  return { lensR: half * (3 / 8) * 1.02, letterH: Math.min(0.5, (visAt(Qs.length()).w * 0.9) / (9 * 0.84)) };
+}
+let t0 = null, frames = 0, skipped = false, finished = false, ni = 0;
+function finish() { if (finished) return; finished = true; K_.stats(JSON.stringify({ frames, secs: +((performance.now() - (t0 || 0)) / 1000).toFixed(1), fps: t0 ? +(frames / ((performance.now() - t0) / 1000)).toFixed(1) : 0, skipped })); K_.done(); }
+function loop(now) {
+  if (finished) return;
+  if (t0 === null) t0 = now;
+  const t = AT !== null ? +AT : (now - t0) / 1000;
+  if (AT === null) while (ni < NOTES.length && NOTES[ni][0] <= t) { const [, i, m, v] = NOTES[ni++]; play(i, m, v); }
+  frame(Math.min(t, END)); frames++;
+  if (AT === null && t >= END) { finish(); return; }
+  requestAnimationFrame(loop);
+}
+function skip() {
+  if (skipped || AT !== null) return; skipped = true; K_.skip();
+  fade.style.transition = 'opacity .3s linear'; fade.style.opacity = 1; setTimeout(finish, 320);
+}
+addEventListener('pointerdown', skip);
+addEventListener('resize', layout);
+fontsReady.then(() => {
+  const L = layout(); buildCrowd(); buildLens(L.lensR); buildWord(L.letterH);
+  if (CALM) {   // Android "Remove animations": the finished picture for a moment
+    const t = 12.8; camAt(t); frame(t); fade.style.opacity = 0; setTimeout(finish, 1500); return;
+  }
+  if (APP || AT !== null || MUTE) { requestAnimationFrame(loop); return; }
+  const pl = document.getElementById('play'); pl.style.display = 'flex';   // a browser needs a tap before sound
+  removeEventListener('pointerdown', skip);
+  pl.addEventListener('pointerdown', () => { pl.textContent = '…'; webAudio().then(() => { pl.style.display = 'none'; setTimeout(() => addEventListener('pointerdown', skip), 300); requestAnimationFrame(loop); }); }, { once: true });
+});
+</script>
+</body></html>

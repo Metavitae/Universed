@@ -2,6 +2,7 @@ package com.metavitae.universed
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
@@ -78,6 +79,7 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
     private var turnOn = false
     private var roundOver = false
 
+    private val intro = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { decide(0) }
     private val askCam = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startAr() else noCamera() }
 
     override fun onCreate(b: Bundle?) {
@@ -86,8 +88,9 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         Diary.note("--- Universed ${packageManager.getPackageInfo(packageName, 0).versionName} opened")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         build()
-        decide(0)
         if (!prefs.getBoolean("howtoSeen", false)) showHowTo()
+        // "Kithe presents Universed" at every start; the camera and Google AR wait until it is over
+        if (b == null) intro.launch(Intent(this, IntroActivity::class.java)) else decide(0)
     }
 
     // ------------------------------------------------------------------ Google AR or not
