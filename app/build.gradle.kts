@@ -11,8 +11,8 @@ android {
         applicationId = "com.metavitae.universed"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.4.2"
+        versionCode = 10
+        versionName = "0.4.3"
     }
     // Test-only key (not a release key) kept in the repo so every CI build installs over the last one.
     signingConfigs {

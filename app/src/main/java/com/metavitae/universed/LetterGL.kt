@@ -71,7 +71,8 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
 
     enum class Mode { IDLE, SCAN, HIDDEN, HUNT, REVEAL }
 
-    private class Spot(val pose: Pose, val wall: Boolean, val nx: Float, val nz: Float)
+    /** camo 0-1: how busy the camera picture is around the place (patterns, objects, edges); busy = a letter hides better */
+    private class Spot(val pose: Pose, val wall: Boolean, val nx: Float, val nz: Float, val camo: Float)
 
     companion object {
         const val SECTORS = 12
@@ -274,6 +275,8 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
     /** a 5 x 7 grid of the screen: real surfaces 0.6-5 m away become places a letter can hide */
     private fun probe(frame: Frame, eye: Pose) {
         val before = spots.size
+        var img: android.media.Image? = null; var triedImg = false
+        try {
         for (gx in 0 until 5) for (gy in 0 until 7) {
             val x = w * (0.1f + 0.8f * gx / 4f); val y = h * (0.12f + 0.76f * gy / 6f)
             val hit = frame.hitTest(x, y).firstOrNull { r ->
@@ -289,10 +292,38 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             if (spots.size >= 500) continue
             val wall = (hit.trackable as Plane).type == Plane.Type.VERTICAL
             val ny = p.yAxis   // a plane's hit pose: y = the surface's outward direction
-            spots.add(Spot(p, wall, ny[0], ny[2]))
+            if (!triedImg) { triedImg = true; img = runCatching { frame.acquireCameraImage() }.getOrNull() }
+            val camo = img?.let { runCatching { busy(it, frame, x, y) }.getOrNull() } ?: 0.3f
+            spots.add(Spot(p, wall, ny[0], ny[2], camo))
             if (haveOrigin) sectorSpots[spotSector(p.tx(), p.tz())]++
         }
+        } finally { img?.close() }
         if (mode == Mode.HUNT && spots.size > before) { huntNew += spots.size - before }
+    }
+    private val vIn = FloatArray(2); private val vOut = FloatArray(2)
+    /** how busy the picture is around a screen point: brightness spread + edges in a small patch of the camera image (0 plain, 1 busy) */
+    private fun busy(img: android.media.Image, frame: Frame, x: Float, y: Float): Float {
+        vIn[0] = x; vIn[1] = y
+        frame.transformCoordinates2d(Coordinates2d.VIEW, vIn, Coordinates2d.IMAGE_PIXELS, vOut)
+        val pl = img.planes[0]; val buf = pl.buffer; val rs = pl.rowStride; val ps = pl.pixelStride
+        val cx = vOut[0].toInt(); val cy = vOut[1].toInt(); val r = max(12, img.width / 32); val st = max(2, r / 6)
+        var sum = 0.0; var sum2 = 0.0; var edge = 0.0; var cnt = 0
+        var dy = -r
+        while (dy <= r) {
+            val py = (cy + dy).coerceIn(0, img.height - 1); var prev = -1; var dx = -r
+            while (dx <= r) {
+                val px = (cx + dx).coerceIn(0, img.width - 1)
+                val v = buf.get(py * rs + px * ps).toInt() and 0xff
+                sum += v; sum2 += v * v; cnt++
+                if (prev >= 0) edge += abs(v - prev)
+                prev = v; dx += st
+            }
+            dy += st
+        }
+        if (cnt == 0) return 0.3f
+        val mean = sum / cnt; val sd = sqrt(max(0.0, sum2 / cnt - mean * mean))
+        val e = edge / cnt
+        return (0.5 * (sd / 40.0).coerceAtMost(1.0) + 0.5 * (e / 18.0).coerceAtMost(1.0)).toFloat()
     }
     /** places found while playing this round (written to the diary when the next round hides) */
     private var huntNew = 0
@@ -307,48 +338,51 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         val slots = upper.indices.filter { upper[it].isLetter() }
         val n = slots.size
         if (spots.size < n) { Diary.note("place: only ${spots.size} places for $n letters"); ui.placed(false, 0); return }
-        // founder 2026-12-07: spread the letters over the WHOLE circle, not where the camera looked longest.
-        // Every slice with places gets a fair share (n / slices, the extra ones to random slices); the phrase runs clockwise
-        // from a random slice; inside a slice the places are split by direction and one is drawn at random from each part.
-        val bySec = Array(SECTORS) { ArrayList<Spot>() }
-        for (sp in spots) bySec[spotSector(sp.pose.tx(), sp.pose.tz())].add(sp)
-        val live = (0 until SECTORS).filter { bySec[it].isNotEmpty() }
-        val first = live[(Math.random() * live.size).toInt().coerceAtMost(live.size - 1)]
-        val ring = live.sortedBy { (it - first + SECTORS) % SECTORS }
-        val share = IntArray(SECTORS)
-        for (k in ring) share[k] = n / ring.size
-        ring.shuffled().take(n % ring.size).forEach { share[it]++ }
-        // a slice may have fewer places than its share: move the rest on to the next slices
-        var carry = 0
-        for (k in ring) { share[k] += carry; carry = 0; if (share[k] > bySec[k].size) { carry = share[k] - bySec[k].size; share[k] = bySec[k].size } }
-        if (carry > 0) for (k in ring) { val room = bySec[k].size - share[k]; val add = min(room, carry); share[k] += add; carry -= add; if (carry == 0) break }
+        // founder 2026-12-07: spread over the WHOLE circle (not where the camera looked longest), no clusters, at mixed depths,
+        // and in the places that hide a letter best (a busy picture around it).
+        // Directions are 5° bins; only bins that have places count, so a bare doorway takes no letter and a long look adds nothing.
+        // The letters are spaced evenly over those bins, clockwise from a random one; each letter takes the best place in its own
+        // stretch, never closer than 0.9 m to another letter (relaxed only if the room is too small).
         val azOf = { sp: Spot -> norm(atan2(sp.pose.tx() - originX, -(sp.pose.tz() - originZ)) - startHeading) }
-        val used = ArrayList<Spot>()
-        val order = ArrayList<Spot>()
         val depthOf = { c: Spot -> dist(c.pose.tx() - originX, 0f, c.pose.tz() - originZ) }
         val depthBand = { c: Spot -> val d = depthOf(c); if (d < 1.5f) 0 else if (d < 3f) 1 else 2 }
         val bands = IntArray(n) { it % 3 }.also { b -> for (k in b.indices.reversed()) { val r = (Math.random() * (k + 1)).toInt().coerceAtMost(k); val t = b[k]; b[k] = b[r]; b[r] = t } }
-        for (k in ring) {
-            if (share[k] == 0) continue
-            val list = bySec[k].sortedBy { azOf(it) }
-            val parts = share[k]
-            for (q in 0 until parts) {
-                val from = q * list.size / parts; val to = ((q + 1) * list.size / parts).coerceAtLeast(from + 1)
-                val cands = list.subList(from, to).filter { c -> used.none { u -> dist(u.pose.tx() - c.pose.tx(), u.pose.ty() - c.pose.ty(), u.pose.tz() - c.pose.tz()) < 0.3f } }
-                    .ifEmpty { list.filter { c -> used.none { u -> u === c } } }
-                if (cands.isEmpty()) continue
-                val fresh = cands.filter { c -> lastSpots.none { qq -> dist(qq[0] - c.pose.tx(), qq[1] - c.pose.ty(), qq[2] - c.pose.tz()) < 0.3f } }.ifEmpty { cands }
-                // founder 2026-12-07: different depths. Each letter gets a band (near < 1.5 m, mid 1.5-3 m, far > 3 m from the middle),
-                // the bands mixed in a random order; the closest band that has a place wins
-                val band = bands[order.size % bands.size]
-                val inBand = fresh.filter { c -> depthBand(c) == band }
-                val pick = if (inBand.isNotEmpty()) inBand[(Math.random() * inBand.size).toInt().coerceAtMost(inBand.size - 1)]
-                    else fresh.minByOrNull { c -> abs(depthOf(c) - BAND_MID[band]) + 0.3f * Math.random().toFloat() }!!
-                used.add(pick); order.add(pick)
+        val BINS = 72
+        val binOf = { sp: Spot -> (azOf(sp) / (2 * PI.toFloat()) * BINS).toInt().coerceIn(0, BINS - 1) }
+        val occ = (0 until BINS).filter { b -> spots.any { binOf(it) == b } }
+        val rot = (Math.random() * occ.size).toInt().coerceAtMost(occ.size - 1)
+        val ring = occ.indices.map { occ[(it + rot) % occ.size] }   // occupied directions, clockwise from a random one
+        val step = ring.size.toFloat() / n
+        val used = ArrayList<Spot>()
+        val order = ArrayList<Spot>()
+        val near = { c: Spot, sep: Float -> used.any { u -> dist(u.pose.tx() - c.pose.tx(), u.pose.ty() - c.pose.ty(), u.pose.tz() - c.pose.tz()) < sep } }
+        val wasLast = { c: Spot -> lastSpots.any { q -> dist(q[0] - c.pose.tx(), q[1] - c.pose.ty(), q[2] - c.pose.tz()) < 0.3f } }
+        for (i in 0 until n) {
+            val from = (i * step).toInt(); val to = max(from + 1, ((i + 1) * step).toInt())
+            val stretch = ring.subList(from, min(to, ring.size)).toSet()
+            val band = bands[i]
+            var pick: Spot? = null
+            for (sep in floatArrayOf(0.9f, 0.6f, 0.35f)) {
+                // first its own stretch, then a bit wider either side
+                for (widen in 0..2) {
+                    val lo = from - widen * max(1, step.toInt()); val hi = to + widen * max(1, step.toInt())
+                    val dirs = if (widen == 0) stretch else (lo until hi).map { ring[((it % ring.size) + ring.size) % ring.size] }.toSet()
+                    pick = spots.filter { c -> c !in used && binOf(c) in dirs && !near(c, sep) }.maxByOrNull { c ->
+                        3f * c.camo +
+                            (if (depthBand(c) == band) 1.5f else -0.6f * abs(depthOf(c) - BAND_MID[band])) +
+                            (if (wasLast(c)) -2f else 0f) +
+                            0.6f * Math.random().toFloat()
+                    }
+                    if (pick != null) break
+                }
+                if (pick != null) break
             }
+            if (pick == null) break
+            used.add(pick); order.add(pick)
         }
         if (order.size < n) { Diary.note("place: only ${order.size} usable places for $n letters"); ui.placed(false, 0); return }
-        Diary.note("place: ${spots.size} places known (${huntNew} found while playing) · ${ring.size} of $SECTORS slices have places · shares ${ring.joinToString(",") { "${share[it]}" }}"); huntNew = 0
+        Diary.note("place: ${spots.size} places known (${huntNew} found while playing) · ${occ.size} of $BINS directions have places · camo avg %.2f, picked avg %.2f"
+            .format(spots.map { it.camo }.average(), order.map { it.camo }.average())); huntNew = 0
         val typeface = runCatching { Typeface.createFromAsset(a.assets, "fonts/${o.font}") }.getOrDefault(Typeface.DEFAULT_BOLD)
         for (i in 0 until n) {
             val best = order[i]
@@ -370,7 +404,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             makeGlyph(l, typeface)
             letters.add(l)
             val dEye = dist(p.tx() - originX, 0f, p.tz() - originZ)
-            Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · ${listOf("near", "mid", "far")[depthBand(best)]} %.1f m from the middle · %.0f cm tall · at %.0f°".format(dEye, cap * 100, tgt * 180 / PI))
+            Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · ${listOf("near", "mid", "far")[depthBand(best)]} %.1f m from the middle · %.0f cm tall · at %.0f° · camo %.2f".format(dEye, cap * 100, tgt * 180 / PI, best.camo))
         }
         lastSpots.clear(); used.forEach { lastSpots.add(floatArrayOf(it.pose.tx(), it.pose.ty(), it.pose.tz())) }
         texFont = o.font
