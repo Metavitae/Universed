@@ -144,6 +144,7 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         if (!g.resume()) { notice(say("Google AR could not start", "Google AR no pudo iniciar"), g.failed ?: ""); return }
         players = prefs.getInt("players", 3); level = prefs.getInt("level", 0)
         cardStart()
+        intent?.getStringExtra("uiTest")?.let { uiTest(it) }
         ui.postDelayed({ g.shaderError?.let { notice(say("Drawing error: tell CC", "Error de dibujo: avisa a CC"), it.take(120)) } }, 2500)
     }
 
@@ -170,7 +171,9 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
             outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, v.width * 0.22f) } }
             clipToOutline = true; elevation = dp(8).toFloat()
         }
-        card.addView(icon, LinearLayout.LayoutParams(dp(128), dp(128)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(30) })
+        val frameIcon = FrameLayout(this).apply { background = chunky(WHITE, TEAL_D, 36f, 6); setPadding(dp(7), dp(7), dp(7), dp(13)) }
+        frameIcon.addView(icon, FrameLayout.LayoutParams(dp(124), dp(124)))
+        card.addView(frameIcon, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(30) })
         card.addView(kicker(say("18+ party game", "Juego de fiesta 18+"), GOLD, INK), LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(18) })
         card.addView(heading("UNIVERSED", 44f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         card.addView(body(say("Find the word!", "¡Encuentra la palabra!"), 17f, 0xFFE9FFFB.toInt()).apply { gravity = Gravity.CENTER })
@@ -505,7 +508,7 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
         prefs.edit().putBoolean("howtoSeen", true).apply()
         val frame = FrameLayout(this).apply { setBackgroundColor(TEAL); isClickable = true }
         frame.addView(BgLetters(this), FrameLayout.LayoutParams(-1, -1))
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(36), dp(22), dp(28)) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(36), dp(22), dp(8)) }
         box.addView(kicker(say("How to play", "Cómo se juega"), GOLD, INK), LinearLayout.LayoutParams(-2, -2))
         box.addView(heading(say("Find the word!", "¡Encuentra la palabra!"), 36f), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(8), 0, dp(14)) })
         listOf(
@@ -525,10 +528,28 @@ class MainActivity : ComponentActivity(), LetterGL.Ui {
             r.addView(TextView(this).apply { text = s; textSize = 14.5f; setTextColor(INK); typeface = Typeface.DEFAULT_BOLD; setLineSpacing(0f, 1.1f) }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
             box.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
-        box.addView(bigButton(say("Let's play!", "¡A jugar!"), CORAL, CORAL_D, WHITE) { root.removeView(frame) }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        frame.addView(ScrollView(this).apply { addView(box) }, FrameLayout.LayoutParams(-1, -1))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(ScrollView(this).apply { addView(box); isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(28)) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        col.addView(bigButton(say("Let's play!", "¡A jugar!"), CORAL, CORAL_D, WHITE) { root.removeView(frame) }, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(22), dp(8), dp(22), dp(22)) })
+        frame.addView(col, FrameLayout.LayoutParams(-1, -1))
         root.addView(frame, FrameLayout.LayoutParams(-1, -1))
         frame.alpha = 0f; frame.animate().alpha(1f).setDuration(160).start()
+    }
+
+    /** CC's screen check only (never reached in play): shows a screen from inside a round with a sample phrase */
+    private fun uiTest(which: String) {
+        val p = Phrases.offer(all, lang, HashSet()).last()
+        phrase = p; players = 4; picker = 0; turnPlayer = 1; turnsTaken = 3; scores = intArrayOf(16, 30, 0, 10)
+        usedIds.add(p.id); shown.clear(); p.text.indices.filter { p.text[it].isLetter() }.take(6).forEach { shown.add(it) }
+        roundFace = runCatching { Typeface.createFromAsset(assets, "fonts/Chango-Regular.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
+        Diary.note("CC screen check: $which")
+        when (which) {
+            "hud" -> { closeCard(); hud(say("Your turn", "Tu turno"), name(1), say("Find one letter", "Encuentra una letra")); timer.set(19 / 30f, 19); ui.postDelayed({ tiles.pop(shown.max()) }, 600) }
+            "turn" -> { turnPlayer = 0; nextTurnCard(first = true) }
+            "guess" -> guessBox()
+            "scores" -> { pendingScore = Triple(1, 6, p.text); revealDone() }
+            "scan" -> { closeCard(); scanScreen() }
+        }
     }
 
     // ------------------------------------------------------------------ the screen
