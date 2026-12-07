@@ -35,8 +35,8 @@
  *  7.3-10  the K breaks apart into the dark; the camera looks for a second spot
  *  10-11.3 from it, nine letters, each in a different font, line up into UNIVERSED and are found one by one in gold
  *  11.4-14 the Universed icon lands above the word, "Find the word!", 18+
- * Music: an original sneaky bossa nova on real recorded instruments (nylon guitar, clarinet, muted trumpet, upright
- * bass, snaps, claves, shaker, tamborim, surdo; CC0, list in LICENSES-sounds.md). In the app, window.Kithe plays the
+ * Music (v2, founder 2026-12-07: film noir, not bossa): an original noir detective cue on real recorded instruments
+ * (tenor sax, muted trumpet, piano, upright bass, ride cymbal, cello, strings, timpani; CC0, list in LICENSES-sounds.md). In the app, window.Kithe plays the
  * notes; in a browser the page plays them itself after a tap.
  * ?at=<seconds> freezes the picture at that moment (CC's checks; the app never passes it). ?es=1 Spanish.
  */
@@ -216,63 +216,62 @@ function camAt(t) {
   cam.lookAt(look);
 }
 
-/* ================= music: a sneaky bossa nova (116 bpm), real instruments ================= */
-const B = 60 / 116, NOTES = [];
-const N = (t, inst, m, v) => NOTES.push([t, inst, m, v]);
+/* ================= music: film noir (founder 2026-12-07: "More like Film noir detective story"), real instruments =================
+   C minor, a slow swing at 72 bpm. A low cello and a hush of strings under the search, the upright bass walking like
+   footsteps, a soft ride cymbal, a smoky tenor sax asking the question; a timpani and a dark piano chord when the spot is
+   found; the muted trumpet on KITHE PRESENTS; the sax again for the second search; a last Cm6/9 with the trumpet on top. */
+const B = 60 / 72, SW = B * 2 / 3, NOTES = [];
+const N = (t, inst, m, v, d) => NOTES.push([t, inst, m, v, d || 0]);
 (function score() {
-  const t0 = 0.15;
-  const bassRoot = [38, 38, 43, 36, 41, 41, 34, 33, 38, 43, 36, 41];   // Dm Dm G C | F F Bb A | Dm G C F (one bar each = 2 beats in 2/4 feel)
-  // bossa: bass on 1 and the "and" of 2; guitar comping on the off-beats; snaps on 2 and 4 in the search
-  const chord = { 38: [50, 53, 57, 60], 43: [50, 53, 55, 59], 36: [48, 52, 55, 58], 41: [48, 52, 53, 57], 34: [50, 53, 56, 58], 33: [49, 52, 55, 57] };
-  for (let bar = 0; bar < 12; bar++) {
-    const tb = t0 + bar * 2 * B, r = bassRoot[bar];
-    if (tb > 13.2) break;
-    N(tb, 'bass', r - 12 + (r < 36 ? 12 : 0), 0.75); N(tb + 1.5 * B, 'bass', r - 12 + (r < 36 ? 12 : 0) + 7, 0.6);
-    const ch = chord[r] || chord[41];
-    [0.5, 1.5].forEach(k => ch.forEach((m, j) => N(tb + k * B + j * 0.012, 'nylon', m, 0.32)));
-    if (bar % 2 === 0) ch.forEach((m, j) => N(tb + 1.0 * B + j * 0.012, 'nylon', m, 0.24));
-    if (tb < 4.0 || (tb > 7.2 && tb < 10.0)) { N(tb + B, 'snap', 0, 0.55); N(tb + 0.5 * B, 'shaker', 0, 0.22); N(tb + 1.5 * B, 'shaker2', 0, 0.22); }
-    else { N(tb, 'rim', 0, 0.3); [0, 0.5, 1, 1.5].forEach(k => N(tb + k * B, k % 1 ? 'shaker2' : 'shaker', 0, 0.26)); }
-  }
-  // the sneaky clarinet in the first search: it creeps up, stops (a wrong spot), creeps again
-  [[0.6, 62], [0.95, 65], [1.3, 69], [1.65, 68], [2.3, 62], [2.65, 65], [3.0, 70], [3.35, 69]].forEach(([t, m]) => N(t, 'clar', m, 0.5));
-  // FOUND: claves, a bright F chord, a long clarinet note
-  N(4.0, 'claves', 0, 0.9); N(4.0, 'surdo', 0, 0.6); [53, 57, 60, 64, 69].forEach((m, j) => N(4.0 + j * 0.03, 'nylon', m, 0.5)); N(4.03, 'clar', 72, 0.55);
-  // KITHE PRESENTS: a muted-trumpet call
-  [[5.45, 69], [5.7, 72], [5.95, 77], [6.6, 76], [6.85, 74]].forEach(([t, m]) => N(t, 'tpt', m, 0.55));
-  // the K breaks: open hat + surdo
-  N(7.3, 'hatopen', 0, 0.45); N(7.3, 'surdo', 0, 0.55);
-  // second search: clarinet answers
-  [[7.9, 65], [8.25, 69], [8.6, 72], [8.95, 70], [9.4, 69], [9.75, 67]].forEach(([t, m]) => N(t, 'clar', m, 0.45));
-  // UNIVERSED lines up: claves, then the letters found to a tamborim pattern under one trumpet phrase
-  N(10.0, 'claves', 0, 0.9); N(10.0, 'surdo', 0, 0.65);
-  for (let i = 0; i < 9; i++) N(10.12 + i * 0.13, 'tamb', 0, i % 3 === 0 ? 0.7 : 0.45);
-  [[10.12, 72], [10.38, 74], [10.64, 77], [10.9, 81], [11.3, 79], [11.56, 81]].forEach(([t, m]) => N(t, 'tpt', m, 0.55));
-  // the ending: the icon lands on a full F6/9 chord
-  N(11.6, 'surdo', 0, 0.7); N(11.6, 'claves', 0, 0.7); N(11.6, 'bass', 29, 0.85);
-  [41, 53, 57, 62, 67, 72].forEach((m, j) => N(11.62 + j * 0.025, 'nylon', m, 0.5)); N(11.65, 'clar', 69, 0.4); N(12.4, 'tpt', 84, 0.4);
+  const walk = (t0, notes) => notes.forEach((m, k) => { N(t0 + k * B, 'bass', m, 0.8, B * 0.95); N(t0 + k * B, k % 2 ? 'ride2' : 'ride', 0, 0.16); if (k % 2) N(t0 + k * B + SW, 'ride', 0, 0.1); });
+  // the search: cello drone + a hush of strings, the bass walks, the sax asks
+  N(0.1, 'cello', 36, 0.5); N(0.3, 'strings', 55, 0.18);
+  walk(0.25, [36, 39, 43, 42, 41]);
+  [[0.75, 55, 0.5], [1.3, 60, 0.4], [1.75, 63, 0.7], [2.5, 62, 0.35], [2.9, 68, 0.45], [3.35, 67, 0.55]].forEach(([t, m, d]) => N(t, 'sax', m, 0.55, d));
+  N(3.45, 'rim', 0, 0.25); N(3.73, 'rim', 0, 0.3);   // two steps closer
+  // FOUND: timpani + a dark piano chord (Cm with a major 7th: the detective's chord)
+  N(4.0, 'timp', 0, 0.75); N(4.0, 'cello', 36, 0.55); N(4.0, 'bass', 36, 0.85, 1.6);
+  [48, 51, 55, 59, 62].forEach((m, k) => N(4.0 + k * 0.02, 'piano', m, 0.5)); N(4.05, 'strings', 62, 0.25);
+  // KITHE PRESENTS: the muted trumpet, under a soft ride
+  [[5.4, 67, 0.3], [5.7, 72, 0.3], [6.0, 75, 0.55], [6.6, 74, 0.25], [6.85, 71, 0.9]].forEach(([t, m, d]) => N(t, 'tpt', m, 0.5, d));
+  [5.4, 6.23, 7.07].forEach(t => N(t, 'ride', 0, 0.1));
+  // the K breaks: a low timpani roll-off and a low piano
+  N(7.3, 'timp2', 0, 0.5); [36, 43].forEach(m => N(7.3, 'piano', m, 0.4));
+  // the second search: the bass walks again, the sax answers
+  walk(7.65, [41, 39, 38, 35]);
+  [[7.95, 63, 0.4], [8.35, 65, 0.4], [8.75, 67, 0.5], [9.35, 70, 0.4], [9.7, 68, 0.3]].forEach(([t, m, d]) => N(t, 'sax', m, 0.5, d));
+  // UNIVERSED lines up: timpani + piano; the sax climbs while the letters turn gold
+  N(10.0, 'timp', 0, 0.7); [43, 50, 53, 59].forEach((m, k) => N(10.0 + k * 0.02, 'piano', m, 0.45)); N(10.0, 'bass', 31, 0.8, 1.4);
+  [[10.15, 67, 0.25], [10.4, 70, 0.25], [10.65, 72, 0.25], [10.9, 75, 0.45], [11.3, 74, 0.25]].forEach(([t, m, d]) => N(t, 'sax', m, 0.5, d));
+  // the ending: Cm6/9, strings and cello under it, the trumpet on top
+  N(11.6, 'timp2', 0, 0.55); N(11.6, 'bass', 36, 0.9, 2.2); N(11.6, 'cello', 36, 0.5); N(11.62, 'strings', 55, 0.3);
+  [48, 55, 57, 62, 63].forEach((m, k) => N(11.6 + k * 0.03, 'piano', m, 0.48)); N(11.65, 'sax', 67, 0.45, 1.6);
+  N(12.35, 'tpt', 72, 0.42, 1.4); N(12.35, 'ride2', 0, 0.2);
   NOTES.sort((a, b) => a[0] - b[0]);
 })();
 /* in a browser: play the same recordings with Web Audio (the app plays them through SoundPool instead) */
-const SETS = { nylon: [['nylon_E2', 40], ['nylon_E3', 52], ['nylon_E4', 64], ['nylon_E5', 76]],
-  clar: [['clarinet_l_D3', 50], ['clarinet_l_As3', 58], ['clarinet_l_D4', 62], ['clarinet_l_As4', 70], ['clarinet_l_D5', 74]],
+const SETS = { sax: [['sax_As2', 46], ['sax_E3', 52], ['sax_C4', 60], ['sax_Fs4', 66]],
+  piano: [['piano_Cs2', 37], ['piano_Cs3', 49], ['piano_Cs4', 61], ['piano_Cs5', 73]],
   tpt: [['mtrumpet_As3', 58], ['mtrumpet_C4', 60], ['mtrumpet_G4', 67], ['mtrumpet_As4', 70], ['mtrumpet_D5', 74]],
-  bass: [['upbass_E1', 28], ['upbass_As1', 34], ['upbass_C2', 36], ['upbass_E2', 40]] };
-const HITS = { snap: 'snap_1', claves: 'claves_1', shaker: 'shaker_1', shaker2: 'shaker_2', tamb: 'tamborim_1', surdo: 'surdo_1', rim: 'rim_1', hatopen: 'hatopen_1' };
+  bass: [['upbass_E1', 28], ['upbass_As1', 34], ['upbass_C2', 36], ['upbass_E2', 40]],
+  cello: [['cello_C2', 36], ['cello_G2', 43]], strings: [['strings_G3', 55], ['strings_D4', 62]] };
+const HITS = { ride: 'ride_1', ride2: 'ride_2', timp: 'timpani_1', timp2: 'timpani_2', rim: 'rim_1' };
 let AC = null; const BUF = {};
 function webAudio() {
   AC = new (window.AudioContext || window.webkitAudioContext)();
   const names = [...Object.values(SETS).flat().map(x => x[0]), ...Object.values(HITS)];
   return Promise.all(names.map(n => fetch('snd/' + n + '.ogg').then(r => r.arrayBuffer()).then(a => AC.decodeAudioData(a)).then(b => { BUF[n] = b; }).catch(() => {})));
 }
-function play(inst, m, v) {
+/* d = how long the note lasts in seconds (0 = let it ring) */
+function play(inst, m, v, d) {
   if (MUTE) return;
-  if (APP) { K_.note(inst, m, v); return; }
+  if (APP) { if (K_.note2) K_.note2(inst, m, v, Math.round(d * 1000)); else K_.note(inst, m, v); return; }
   if (!AC) return;
   let name = HITS[inst], rate = 1;
   if (!name) { const set = SETS[inst]; if (!set) return; const best = set.reduce((a, b) => Math.abs(b[1] - m) < Math.abs(a[1] - m) ? b : a); name = best[0]; rate = Math.pow(2, (m - best[1]) / 12); }
   const b = BUF[name]; if (!b) return;
   const s = AC.createBufferSource(), g = AC.createGain(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = v; s.connect(g); g.connect(AC.destination); s.start();
+  if (d > 0) { const e = AC.currentTime + d; g.gain.setValueAtTime(v, e); g.gain.linearRampToValueAtTime(0, e + 0.12); s.stop(e + 0.15); }
 }
 
 /* ================= one frame ================= */
@@ -334,7 +333,7 @@ function loop(now) {
   if (finished) return;
   if (t0 === null) t0 = now;
   const t = AT !== null ? +AT : (now - t0) / 1000;
-  if (AT === null) while (ni < NOTES.length && NOTES[ni][0] <= t) { const [, i, m, v] = NOTES[ni++]; play(i, m, v); }
+  if (AT === null) while (ni < NOTES.length && NOTES[ni][0] <= t) { const [, i, m, v, d] = NOTES[ni++]; play(i, m, v, d); }
   frame(Math.min(t, END)); frames++;
   if (AT === null && t >= END) { finish(); return; }
   requestAnimationFrame(loop);
