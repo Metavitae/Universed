@@ -386,29 +386,20 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         if (mode != Mode.SCAN) mode = Mode.IDLE
     }
 
-    /** the stand-in guide (until her real character is made): a cheerful red-haired woman, waving */
+    /** the marker beside the first and the last letter: Universed's magnifier (founder 2026-12-07: no guide character) */
     private fun guideBitmap(): Bitmap {
-        val W = 256; val H = 512
-        val b = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+        val W = 256
+        val b = Bitmap.createBitmap(W, W, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        // dress
-        p.color = 0xFF2BB3A8.toInt()
-        val dress = Path().apply { moveTo(128f, 190f); lineTo(70f, 420f); lineTo(186f, 420f); close() }
-        c.drawPath(dress, p)
-        // legs
-        p.color = 0xFF3A2A33.toInt(); c.drawRoundRect(RectF(96f, 410f, 116f, 500f), 8f, 8f, p); c.drawRoundRect(RectF(140f, 410f, 160f, 500f), 8f, 8f, p)
-        // arms: one waving
-        p.color = 0xFFF2C7A5.toInt(); p.strokeWidth = 16f; p.strokeCap = Paint.Cap.ROUND
-        c.drawLine(110f, 215f, 70f, 300f, p); c.drawLine(146f, 215f, 205f, 140f, p)
-        // hair behind
-        p.color = 0xFFE0462E.toInt(); c.drawOval(RectF(70f, 60f, 190f, 215f), p)
-        // face
-        p.color = 0xFFF2C7A5.toInt(); c.drawCircle(128f, 125f, 46f, p)
-        // fringe
-        p.color = 0xFFE0462E.toInt(); c.drawArc(RectF(80f, 72f, 178f, 160f), 180f, 180f, true, p)
-        // smile and eyes
-        p.color = 0xFF3A2A33.toInt(); c.drawCircle(112f, 128f, 5f, p); c.drawCircle(144f, 128f, 5f, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 5f; c.drawArc(RectF(110f, 130f, 146f, 158f), 20f, 140f, false, p)
+        val cx = 104f; val cy = 104f; val r = 72f
+        // handle (coral), then the cream ring, the night glass and a shine
+        p.color = 0xFFFF5A4E.toInt(); p.strokeWidth = 34f; p.strokeCap = Paint.Cap.ROUND
+        c.drawLine(cx + r * 0.72f, cy + r * 0.72f, 226f, 226f, p)
+        p.style = Paint.Style.FILL; p.color = 0xFFFFF4E6.toInt(); c.drawCircle(cx, cy, r, p)
+        p.color = 0xFF14101C.toInt(); c.drawCircle(cx, cy, r * 0.8f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 7f; p.color = 0xB3FFF4E6.toInt()
+        c.drawArc(RectF(cx - r * 0.62f, cy - r * 0.62f, cx + r * 0.62f, cy + r * 0.62f), 200f, 55f, false, p)
+        p.style = Paint.Style.FILL; p.color = 0xFFFFD25A.toInt(); c.drawCircle(cx, cy, r * 0.16f, p)
         return b
     }
 
@@ -535,7 +526,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         val aq = GLES20.glGetAttribLocation(letProg, "q")
         unit.position(0); GLES20.glVertexAttribPointer(aq, 2, GLES20.GL_FLOAT, false, 0, unit); GLES20.glEnableVertexAttribArray(aq)
 
-        // the guide stands beside the first and the last letter (not in the reveal)
+        // the magnifier marks the first and the last letter (not in the reveal)
         if (mode == Mode.HUNT) {
             val first = letters.minByOrNull { it.slot }; val last = letters.maxByOrNull { it.slot }
             for (l in listOfNotNull(first, if (last != first) last else null)) {
@@ -548,7 +539,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
                 val gy = if (l.onWall) p.ty() - l.capM * 0.5f else p.ty()
                 val faceYaw = Math.toDegrees(atan2(eye.tx() - gx, eye.tz() - gz).toDouble()).toFloat()
                 Matrix.setIdentityM(modelM, 0); Matrix.translateM(modelM, 0, gx, gy, gz); Matrix.rotateM(modelM, 0, faceYaw, 0f, 1f, 0f)
-                Matrix.scaleM(modelM, 0, 0.22f, 0.44f, 1f)
+                Matrix.scaleM(modelM, 0, 0.2f, 0.2f, 1f)
                 GLES20.glUniformMatrix4fv(u("uModel"), 1, false, modelM, 0)
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, guideTex)
                 GLES20.glUniform1f(u("uTexColor"), 1f); GLES20.glUniform1f(u("uAlpha"), 1f)
