@@ -75,6 +75,8 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
 
     companion object {
         const val SECTORS = 12
+        /** the middle of each depth band (near, mid, far), metres from where the scan started */
+        val BAND_MID = floatArrayOf(1.0f, 2.2f, 3.8f)
         /** own colours for Easy/Medium (bright party colours) */
         val COLORS = listOf(floatArrayOf(1f, 0.36f, 0.33f), floatArrayOf(0.2f, 0.82f, 0.78f), floatArrayOf(1f, 0.82f, 0.2f),
             floatArrayOf(0.62f, 0.45f, 1f), floatArrayOf(0.55f, 0.9f, 0.3f), floatArrayOf(1f, 0.55f, 0.85f))
@@ -323,6 +325,9 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
         val azOf = { sp: Spot -> norm(atan2(sp.pose.tx() - originX, -(sp.pose.tz() - originZ)) - startHeading) }
         val used = ArrayList<Spot>()
         val order = ArrayList<Spot>()
+        val depthOf = { c: Spot -> dist(c.pose.tx() - originX, 0f, c.pose.tz() - originZ) }
+        val depthBand = { c: Spot -> val d = depthOf(c); if (d < 1.5f) 0 else if (d < 3f) 1 else 2 }
+        val bands = IntArray(n) { it % 3 }.also { b -> for (k in b.indices.reversed()) { val r = (Math.random() * (k + 1)).toInt().coerceAtMost(k); val t = b[k]; b[k] = b[r]; b[r] = t } }
         for (k in ring) {
             if (share[k] == 0) continue
             val list = bySec[k].sortedBy { azOf(it) }
@@ -332,8 +337,13 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
                 val cands = list.subList(from, to).filter { c -> used.none { u -> dist(u.pose.tx() - c.pose.tx(), u.pose.ty() - c.pose.ty(), u.pose.tz() - c.pose.tz()) < 0.3f } }
                     .ifEmpty { list.filter { c -> used.none { u -> u === c } } }
                 if (cands.isEmpty()) continue
-                val fresh = cands.filter { c -> lastSpots.none { qq -> dist(qq[0] - c.pose.tx(), qq[1] - c.pose.ty(), qq[2] - c.pose.tz()) < 0.3f } }
-                val pick = (fresh.ifEmpty { cands }).let { it[(Math.random() * it.size).toInt().coerceAtMost(it.size - 1)] }
+                val fresh = cands.filter { c -> lastSpots.none { qq -> dist(qq[0] - c.pose.tx(), qq[1] - c.pose.ty(), qq[2] - c.pose.tz()) < 0.3f } }.ifEmpty { cands }
+                // founder 2026-12-07: different depths. Each letter gets a band (near < 1.5 m, mid 1.5-3 m, far > 3 m from the middle),
+                // the bands mixed in a random order; the closest band that has a place wins
+                val band = bands[order.size % bands.size]
+                val inBand = fresh.filter { c -> depthBand(c) == band }
+                val pick = if (inBand.isNotEmpty()) inBand[(Math.random() * inBand.size).toInt().coerceAtMost(inBand.size - 1)]
+                    else fresh.minByOrNull { c -> abs(depthOf(c) - BAND_MID[band]) + 0.3f * Math.random().toFloat() }!!
                 used.add(pick); order.add(pick)
             }
         }
@@ -360,7 +370,7 @@ class LetterGL(private val a: Activity, private val ui: Ui) : GLSurfaceView.Rend
             makeGlyph(l, typeface)
             letters.add(l)
             val dEye = dist(p.tx() - originX, 0f, p.tz() - originZ)
-            Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · %.1f m from the middle · %.0f cm tall · at %.0f°".format(dEye, cap * 100, tgt * 180 / PI))
+            Diary.note("letter ${i + 1} '${l.ch}' on ${if (best.wall) "a wall" else "a surface"} · ${listOf("near", "mid", "far")[depthBand(best)]} %.1f m from the middle · %.0f cm tall · at %.0f°".format(dEye, cap * 100, tgt * 180 / PI))
         }
         lastSpots.clear(); used.forEach { lastSpots.add(floatArrayOf(it.pose.tx(), it.pose.ty(), it.pose.tz())) }
         texFont = o.font
